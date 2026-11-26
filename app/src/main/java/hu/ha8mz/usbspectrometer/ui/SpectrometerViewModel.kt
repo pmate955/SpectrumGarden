@@ -10,6 +10,9 @@ import hu.ha8mz.usbspectrometer.export.ExportSnapshot
 import hu.ha8mz.usbspectrometer.export.SpectrumExporter
 import hu.ha8mz.usbspectrometer.spectrum.Calibration
 import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
+import hu.ha8mz.usbspectrometer.spectrum.DisplayMode
+import hu.ha8mz.usbspectrometer.spectrum.StoredSpectrum
+import hu.ha8mz.usbspectrometer.spectrum.yScaleFor
 import hu.ha8mz.usbspectrometer.spectrum.FrameStats
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
@@ -35,7 +38,7 @@ import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
-enum class ControlTab { Roi, Camera, Processing }
+enum class ControlTab { Roi, Camera, Processing, Reference, Calibration }
 
 /** Runtime CAMERA permission; Android requires it for USB video class devices. */
 enum class CameraPermission { Unknown, Granted, Denied, PermanentlyDenied }
@@ -71,6 +74,13 @@ data class SpectrometerUiState(
     /** Non-null while calibration mode is open. */
     val calibrationSession: CalibrationSession? = null,
     val isExporting: Boolean = false,
+    val dark: StoredSpectrum? = null,
+    val reference: StoredSpectrum? = null,
+    val displayMode: DisplayMode = DisplayMode.Intensity,
+    /** Show the reference as a dashed curve in intensity mode. */
+    val showReferenceCurve: Boolean = true,
+    /** The live camera image can be hidden to give the chart more room. */
+    val previewVisible: Boolean = true,
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
@@ -94,6 +104,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             flipHorizontal = store.loadFlip(),
             roi = store.loadRoi(),
             processing = store.loadProcessing(),
+            previewVisible = store.loadPreviewVisible(),
             calibration = store.loadCalibration(),
         ),
     )
@@ -161,9 +172,25 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     fun retryConnection() = camera.retry()
 
-    fun setPreviewTexture(texture: SurfaceTexture?) = camera.setPreviewTexture(texture)
+    fun setPreviewTexture(texture: SurfaceTexture) = camera.setPreviewTexture(texture)
 
-    fun selectTab(tab: ControlTab) = _uiState.update { it.copy(selectedTab = tab) }
+    fun releasePreviewTexture(texture: SurfaceTexture) = camera.releasePreviewTexture(texture)
+
+    /** Opening the calibration tab starts a calibration; leaving it discards an unsaved one. */
+    fun selectTab(tab: ControlTab) = _uiState.update {
+        it.copy(
+            selectedTab = tab,
+            calibrationSession = when {
+                tab != ControlTab.Calibration -> null
+                else -> it.calibrationSession ?: CalibrationSession()
+            },
+        )
+    }
+
+    fun setPreviewVisible(visible: Boolean) {
+        _uiState.update { it.copy(previewVisible = visible) }
+        store.savePreviewVisible(visible)
+    }
 
     fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
         val newSettings = transform(_uiState.value.cameraSettings)
@@ -204,6 +231,42 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     fun resetHistory() = processor.resetHistory()
 
+    // --- Dark frame & reference ----------------------------------------------------------------
+
+    private fun currentExposure(): Int? = _uiState.value.cameraSettings.takeUnless { it.autoExposure }?.exposure
+
+    /** Stores the current (time-averaged) spectrum as dark frame; take it with the light blocked. */
+    fun captureDark() {
+        val dark = processor.captureCurrent(currentExposure()) ?: return
+        processor.dark = dark
+        _uiState.update { it.copy(dark = dark) }
+    }
+
+    fun clearDark() {
+        processor.dark = null
+        _uiState.update { it.copy(dark = null) }
+    }
+
+    /** Stores the current spectrum as reference (light source without the sample). */
+    fun captureReference() {
+        val reference = processor.captureCurrent(currentExposure()) ?: return
+        processor.reference = reference
+        _uiState.update { it.copy(reference = reference) }
+    }
+
+    fun clearReference() {
+        processor.reference = null
+        processor.displayMode = DisplayMode.Intensity
+        _uiState.update { it.copy(reference = null, displayMode = DisplayMode.Intensity) }
+    }
+
+    fun setDisplayMode(mode: DisplayMode) {
+        processor.displayMode = mode
+        _uiState.update { it.copy(displayMode = mode) }
+    }
+
+    fun setShowReferenceCurve(show: Boolean) = _uiState.update { it.copy(showReferenceCurve = show) }
+
     // --- Export --------------------------------------------------------------------------------
 
     /** Saves the current spectrum as PNG + CSV. */
@@ -232,7 +295,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             wavelengths = wavelengths,
             calibration = calibration,
             dispersion = calibration?.displayDispersion(flip, info.width),
-            yMax = if (state.processing.autoScale) (frame.values.max() * 1.1f).coerceAtLeast(1f) else 255f,
+            yScale = yScaleFor(frame.mode, frame.values, state.processing.autoScale),
         )
 
         _uiState.update { it.copy(isExporting = true) }

@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.toArgb
 import hu.ha8mz.usbspectrometer.R
+import hu.ha8mz.usbspectrometer.spectrum.DisplayMode
 import hu.ha8mz.usbspectrometer.spectrum.formatTick
 import hu.ha8mz.usbspectrometer.spectrum.isMultipleOf
 import hu.ha8mz.usbspectrometer.spectrum.niceStep
@@ -31,15 +32,20 @@ class SpectrumImageRenderer(private val context: Context) {
 
         drawHeader(canvas, s)
 
-        val plot = RectF(120f, 200f, width - 60f, height - 150f)
+        val plot = RectF(150f, 200f, width - 60f, height - 150f)
         val xStart = s.axisValue(s.frame.firstPixel.toFloat())
         val xEnd = s.axisValue(s.frame.lastPixel.toFloat())
+        val yMax = s.yScale.max.coerceAtLeast(1e-6f)
         fun xOf(x: Float) = plot.left + (x - xStart) / (xEnd - xStart) * plot.width()
-        fun yOf(v: Float) = plot.bottom - (v / s.yMax).coerceIn(0f, 1f) * plot.height()
+        fun yOf(v: Float) = plot.bottom - (v / yMax).coerceIn(0f, 1f) * plot.height()
 
-        drawGrid(canvas, plot, xStart, xEnd, ::xOf)
+        drawGrid(canvas, plot, s, xStart, xEnd, ::xOf, ::yOf)
         drawClipped(canvas, plot, s)
-        drawSpectrum(canvas, plot, s, ::yOf)
+        drawCurve(canvas, plot, s.frame.values, ::yOf, fillWith = s.wavelengths)
+        val reference = s.frame.reference
+        if (reference != null && s.frame.mode == DisplayMode.Intensity) {
+            drawCurve(canvas, plot, reference, ::yOf, fillWith = null, stroke = referencePaint)
+        }
         drawPeaks(canvas, plot, s, ::xOf, ::yOf)
         drawFooter(canvas, plot, s)
         return bitmap
@@ -67,14 +73,25 @@ class SpectrumImageRenderer(private val context: Context) {
         } else {
             context.getString(R.string.export_uncalibrated)
         }
-        canvas.drawText(calText, 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)
+        val extras = buildList {
+            add(context.getString(modeLabel(s.frame.mode)))
+            if (s.frame.darkApplied) add(context.getString(R.string.export_dark_subtracted))
+        }.joinToString("   ·   ")
+        canvas.drawText("$calText   ·   $extras", 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)
     }
 
-    private fun drawGrid(canvas: Canvas, plot: RectF, xStart: Float, xEnd: Float, xOf: (Float) -> Float) {
-        for (i in 0..4) {
-            val y = plot.bottom - plot.height() * i / 4f
-            canvas.drawLine(plot.left, y, plot.right, y, if (i == 0) gridMajorPaint else gridPaint)
-            val label = "${i * 25} %"
+    private fun drawGrid(
+        canvas: Canvas,
+        plot: RectF,
+        s: ExportSnapshot,
+        xStart: Float,
+        xEnd: Float,
+        xOf: (Float) -> Float,
+        yOf: (Float) -> Float,
+    ) {
+        for ((value, label) in s.yScale.ticks) {
+            val y = yOf(value)
+            canvas.drawLine(plot.left, y, plot.right, y, if (value == 0f) gridMajorPaint else gridPaint)
             canvas.drawText(label, plot.left - 16f - labelPaint.measureText(label), y + 10f, labelPaint)
         }
 
@@ -93,35 +110,57 @@ class SpectrumImageRenderer(private val context: Context) {
         }
     }
 
-    private fun drawSpectrum(canvas: Canvas, plot: RectF, s: ExportSnapshot, yOf: (Float) -> Float) {
-        val values = s.frame.values
+    /** Draws a curve with gaps at NaN samples; fills below it when [fillWith] (or neutral) applies. */
+    private fun drawCurve(
+        canvas: Canvas,
+        plot: RectF,
+        values: FloatArray,
+        yOf: (Float) -> Float,
+        fillWith: FloatArray?,
+        stroke: Paint = linePaint,
+    ) {
         val last = values.lastIndex
+        if (last < 1) return
         fun sx(i: Int) = plot.left + plot.width() * i / last
 
-        val line = Path().apply {
-            moveTo(sx(0), yOf(values[0]))
-            for (i in 1..last) lineTo(sx(i), yOf(values[i]))
-        }
-        val area = Path(line).apply {
-            lineTo(sx(last), plot.bottom)
-            lineTo(sx(0), plot.bottom)
-            close()
+        val fill = if (stroke === linePaint) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = if (fillWith != null) {
+                    val stops = 128
+                    val colors = IntArray(stops) { k ->
+                        wavelengthToColor(fillWith[(k.toFloat() / (stops - 1) * last).toInt()]).toArgb()
+                    }
+                    LinearGradient(plot.left, 0f, plot.right, 0f, colors, null, Shader.TileMode.CLAMP)
+                } else {
+                    LinearGradient(0f, plot.top, 0f, plot.bottom, NEUTRAL_TOP, NEUTRAL_BOTTOM, Shader.TileMode.CLAMP)
+                }
+            }
+        } else {
+            null
         }
 
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        val wavelengths = s.wavelengths
-        fill.shader = if (wavelengths != null) {
-            val stops = 128
-            val colors = IntArray(stops) { k ->
-                val i = (k.toFloat() / (stops - 1) * last).toInt()
-                wavelengthToColor(wavelengths[i]).toArgb()
+        var i = 0
+        while (i <= last) {
+            if (values[i].isNaN()) { i++; continue }
+            var j = i
+            while (j + 1 <= last && !values[j + 1].isNaN()) j++
+            if (j > i) {
+                val line = Path().apply {
+                    moveTo(sx(i), yOf(values[i]))
+                    for (k in i + 1..j) lineTo(sx(k), yOf(values[k]))
+                }
+                if (fill != null) {
+                    val area = Path(line).apply {
+                        lineTo(sx(j), plot.bottom)
+                        lineTo(sx(i), plot.bottom)
+                        close()
+                    }
+                    canvas.drawPath(area, fill)
+                }
+                canvas.drawPath(line, stroke)
             }
-            LinearGradient(plot.left, 0f, plot.right, 0f, colors, null, Shader.TileMode.CLAMP)
-        } else {
-            LinearGradient(0f, plot.top, 0f, plot.bottom, NEUTRAL_TOP, NEUTRAL_BOTTOM, Shader.TileMode.CLAMP)
+            i = j + 1
         }
-        canvas.drawPath(area, fill)
-        canvas.drawPath(line, linePaint)
     }
 
     private fun drawClipped(canvas: Canvas, plot: RectF, s: ExportSnapshot) {
@@ -150,6 +189,7 @@ class SpectrumImageRenderer(private val context: Context) {
     ) {
         val placed = ArrayList<RectF>()
         for ((peak, axis) in s.peakAxisValues()) {
+            if (peak.value.isNaN()) continue
             val x = xOf(axis)
             val y = yOf(peak.value)
             canvas.drawLine(x, y, x, plot.bottom, peakLinePaint)
@@ -173,7 +213,8 @@ class SpectrumImageRenderer(private val context: Context) {
         val unit = if (s.isCalibrated) " nm" else " px"
         val peaks = s.peakAxisValues().map { it.second }.sorted().joinToString(", ") { "%.1f".format(it) }
         if (peaks.isNotEmpty()) {
-            canvas.drawText(context.getString(R.string.export_peaks, peaks + unit), 60f, plot.bottom + 128f, labelPaint)
+            val label = if (s.frame.mode == DisplayMode.Transmission) R.string.export_dips else R.string.export_peaks
+            canvas.drawText(context.getString(label, peaks + unit), 60f, plot.bottom + 128f, labelPaint)
         }
         if (s.frame.saturated) {
             val text = context.getString(R.string.camera_saturated)
@@ -181,11 +222,18 @@ class SpectrumImageRenderer(private val context: Context) {
         }
     }
 
+    private fun modeLabel(mode: DisplayMode): Int = when (mode) {
+        DisplayMode.Intensity -> R.string.mode_intensity
+        DisplayMode.Transmission -> R.string.mode_transmission
+        DisplayMode.Absorbance -> R.string.mode_absorbance
+    }
+
     private companion object {
         val BACKGROUND = Color.parseColor("#0D1117")
         val NEUTRAL_TOP = Color.argb(140, 143, 163, 191)
         val NEUTRAL_BOTTOM = Color.argb(30, 143, 163, 191)
         val AMBER = Color.parseColor("#FFA726")
+        val CYAN = Color.parseColor("#4DD0E1")
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E6EDF3"); textSize = 48f; typeface = Typeface.DEFAULT_BOLD
@@ -198,6 +246,10 @@ class SpectrumImageRenderer(private val context: Context) {
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E6EDF3"); style = Paint.Style.STROKE; strokeWidth = 3f
             strokeJoin = Paint.Join.ROUND
+        }
+        val referencePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = CYAN; style = Paint.Style.STROKE; strokeWidth = 3f
+            pathEffect = DashPathEffect(floatArrayOf(16f, 10f), 0f)
         }
         val peakLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = AMBER; alpha = 140; strokeWidth = 2f; pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)

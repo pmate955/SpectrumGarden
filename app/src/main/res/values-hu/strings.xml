@@ -3,7 +3,6 @@
     <string name="status_connecting">Csatlakozás…</string>
     <string name="status_error">Eszközhiba</string>
 
-    <string name="action_calibrate">Kalibrálás</string>
     <string name="action_save">Spektrumkép mentése</string>
 
     <string name="preview_no_device_title">Nincs csatlakoztatott spektrométer</string>
@@ -82,4 +81,38 @@
     <string name="export_axis_nm">Hullámhossz (nm)</string>
     <string name="export_axis_px">Pixel</string>
     <string name="export_peaks">Csúcsok: %1$s</string>
+
+    <string name="tab_reference">Referencia</string>
+    <string name="tab_calibration">Kalibrálás</string>
+    <string name="preview_show">Kamerakép megjelenítése</string>
+    <string name="preview_hide">Kamerakép elrejtése</string>
+    <string name="chart_zoom_reset">Teljes nézet</string>
+    <string name="badge_dark">Sötétkép</string>
+
+    <string name="mode_intensity">Intenzitás</string>
+    <string name="mode_transmission">Transzmisszió</string>
+    <string name="mode_absorbance">Abszorbancia</string>
+    <string name="mode_transmission_short">Transzm.</string>
+    <string name="mode_absorbance_short">Abszorb.</string>
+
+    <string name="reference_dark_title">Sötétkép</string>
+    <string name="reference_dark_hint">Takard le a spektrométer bemenetét, várd meg, míg a görbe beáll, majd vedd fel. Minden spektrumból levonódik.</string>
+    <string name="reference_reference_title">Referencia</string>
+    <string name="reference_reference_hint">Mérd meg a fényforrást minta nélkül (pl. üres küvettával). A transzmisszióhoz és az abszorbanciához kell.</string>
+    <string name="reference_capture">Felvétel</string>
+    <string name="reference_recapture">Újrafelvétel</string>
+    <string name="reference_clear">Törlés</string>
+    <string name="reference_status_none">Nincs felvéve</string>
+    <string name="reference_status_active">Aktív (felvéve: %1$s)</string>
+    <string name="reference_status_roi_changed">Nincs alkalmazva: a ROI vagy a tükrözés megváltozott a felvétel óta</string>
+    <string name="reference_status_exposure_changed">Felvéve %1$s, de más expozícióval – vedd fel újra</string>
+    <string name="reference_display">Megjelenítés</string>
+    <string name="reference_show_curve">Referencia görbe mutatása</string>
+
+    <string name="calibration_saved_title">Mentett kalibráció</string>
+    <string name="calibration_none">Még nincs kalibrálva. Egy CFL izzó kell hozzá.</string>
+    <string name="calibration_start">Új kalibráció</string>
+
+    <string name="export_dark_subtracted">sötétkép levonva</string>
+    <string name="export_dips">Mélypontok: %1$s</string>
 </resources>

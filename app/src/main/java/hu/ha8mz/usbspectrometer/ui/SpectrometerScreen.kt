@@ -10,10 +10,10 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,13 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -38,18 +35,17 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -58,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import hu.ha8mz.usbspectrometer.R
 import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
+import hu.ha8mz.usbspectrometer.spectrum.DisplayMode
 import hu.ha8mz.usbspectrometer.spectrum.Peak
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
@@ -65,16 +62,19 @@ import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
 import hu.ha8mz.usbspectrometer.spectrum.displayToRaw
 import hu.ha8mz.usbspectrometer.spectrum.fitLinear
 import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
-import hu.ha8mz.usbspectrometer.ui.components.CalibrationPanel
-import hu.ha8mz.usbspectrometer.ui.components.LineMarker
+import hu.ha8mz.usbspectrometer.spectrum.yScaleFor
+import hu.ha8mz.usbspectrometer.ui.components.CalibrationTab
 import hu.ha8mz.usbspectrometer.ui.components.CameraControls
 import hu.ha8mz.usbspectrometer.ui.components.CameraPreviewPane
 import hu.ha8mz.usbspectrometer.ui.components.ControlPanel
 import hu.ha8mz.usbspectrometer.ui.components.ControlPlaceholder
+import hu.ha8mz.usbspectrometer.ui.components.LineMarker
 import hu.ha8mz.usbspectrometer.ui.components.PeakMarker
 import hu.ha8mz.usbspectrometer.ui.components.ProcessingControls
+import hu.ha8mz.usbspectrometer.ui.components.ReferenceControls
 import hu.ha8mz.usbspectrometer.ui.components.RoiControls
 import hu.ha8mz.usbspectrometer.ui.components.SpectrumChart
+import hu.ha8mz.usbspectrometer.ui.components.rememberChartZoom
 import hu.ha8mz.usbspectrometer.ui.components.sampleSpectrum
 import hu.ha8mz.usbspectrometer.ui.theme.Amber
 import hu.ha8mz.usbspectrometer.ui.theme.Cyan
@@ -93,10 +93,11 @@ import kotlinx.coroutines.flow.StateFlow
 /** Callbacks from the screen to the view model. */
 private class ScreenActions(
     val onTabSelected: (ControlTab) -> Unit = {},
-    val onCalibrate: () -> Unit = {},
     val onSave: () -> Unit = {},
     val onRetry: () -> Unit = {},
-    val onPreviewTexture: (SurfaceTexture?) -> Unit = {},
+    val onPreviewTexture: (SurfaceTexture) -> Unit = {},
+    val onPreviewTextureDestroyed: (SurfaceTexture) -> Unit = {},
+    val onPreviewVisibleChange: (Boolean) -> Unit = {},
     val onCameraSettingsChange: ((CameraSettings) -> CameraSettings) -> Unit = {},
     val onRequestCameraPermission: () -> Unit = {},
     val onRoiChange: (Roi) -> Unit = {},
@@ -105,7 +106,14 @@ private class ScreenActions(
     val onResetRoi: () -> Unit = {},
     val onProcessingChange: ((ProcessingSettings) -> ProcessingSettings) -> Unit = {},
     val onResetHistory: () -> Unit = {},
+    val onCaptureDark: () -> Unit = {},
+    val onClearDark: () -> Unit = {},
+    val onCaptureReference: () -> Unit = {},
+    val onClearReference: () -> Unit = {},
+    val onDisplayModeChange: (DisplayMode) -> Unit = {},
+    val onShowReferenceCurveChange: (Boolean) -> Unit = {},
     val onChartTap: (Float, Float) -> Unit = { _, _ -> },
+    val onStartCalibration: () -> Unit = {},
     val onAssignWavelength: (Float) -> Unit = {},
     val onRemoveCalibrationPoint: (CalibrationPoint) -> Unit = {},
     val onSaveCalibration: () -> Unit = {},
@@ -180,10 +188,12 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
         spectrum = viewModel.spectrum,
         snackbarHostState = snackbarHostState,
         actions = ScreenActions(
-            onSave = viewModel::export,
             onTabSelected = viewModel::selectTab,
+            onSave = viewModel::export,
             onRetry = viewModel::retryConnection,
             onPreviewTexture = viewModel::setPreviewTexture,
+            onPreviewTextureDestroyed = viewModel::releasePreviewTexture,
+            onPreviewVisibleChange = viewModel::setPreviewVisible,
             onCameraSettingsChange = viewModel::updateCameraSettings,
             onRequestCameraPermission = {
                 if (state.cameraPermission == CameraPermission.PermanentlyDenied) {
@@ -200,10 +210,14 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onResetRoi = viewModel::resetRoi,
             onProcessingChange = viewModel::updateProcessing,
             onResetHistory = viewModel::resetHistory,
-            onCalibrate = {
-                if (state.calibrationSession == null) viewModel.startCalibration() else viewModel.cancelCalibration()
-            },
+            onCaptureDark = viewModel::captureDark,
+            onClearDark = viewModel::clearDark,
+            onCaptureReference = viewModel::captureReference,
+            onClearReference = viewModel::clearReference,
+            onDisplayModeChange = viewModel::setDisplayMode,
+            onShowReferenceCurveChange = viewModel::setShowReferenceCurve,
             onChartTap = viewModel::selectCalibrationPosition,
+            onStartCalibration = viewModel::startCalibration,
             onAssignWavelength = viewModel::assignCalibrationWavelength,
             onRemoveCalibrationPoint = viewModel::removeCalibrationPoint,
             onSaveCalibration = viewModel::saveCalibration,
@@ -213,7 +227,6 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpectrometerScreenContent(
     state: SpectrometerUiState,
@@ -221,44 +234,17 @@ private fun SpectrometerScreenContent(
     actions: ScreenActions,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
+    // No app bar: the device status lives on the preview and the actions next to the chart,
+    // leaving the height for the spectrum and the controls.
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                        DeviceStatus(state.camera, state.cameraPermission)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = actions.onCalibrate, enabled = state.isStreaming) {
-                        Icon(
-                            painterResource(R.drawable.ic_calibrate),
-                            stringResource(R.string.action_calibrate),
-                            tint = if (state.calibrationSession != null) Cyan else LocalContentColor.current,
-                        )
-                    }
-                    IconButton(onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
-                        if (state.isExporting) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
     ) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                .padding(PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)),
         ) {
             if (maxWidth > maxHeight) {
                 LandscapeLayout(state, spectrum, actions)
@@ -271,20 +257,20 @@ private fun SpectrometerScreenContent(
 
 @Composable
 private fun LandscapeLayout(state: SpectrometerUiState, spectrum: StateFlow<SpectrumFrame?>, actions: ScreenActions) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SpectrumCard(
             spectrumFlow = spectrum,
             state = state,
-            onChartTap = actions.onChartTap,
+            actions = actions,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
         )
         Column(
             modifier = Modifier
-                .width(340.dp)
+                .width(360.dp)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Preview(state, actions)
             Controls(
@@ -300,12 +286,12 @@ private fun LandscapeLayout(state: SpectrometerUiState, spectrum: StateFlow<Spec
 
 @Composable
 private fun PortraitLayout(state: SpectrometerUiState, spectrum: StateFlow<SpectrumFrame?>, actions: ScreenActions) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Preview(state, actions)
         SpectrumCard(
             spectrumFlow = spectrum,
             state = state,
-            onChartTap = actions.onChartTap,
+            actions = actions,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -314,7 +300,7 @@ private fun PortraitLayout(state: SpectrometerUiState, spectrum: StateFlow<Spect
             state = state,
             actions = actions,
             modifier = Modifier
-                .height(300.dp)
+                .height(320.dp)
                 .fillMaxWidth(),
         )
     }
@@ -330,34 +316,16 @@ private fun Preview(state: SpectrometerUiState, actions: ScreenActions) {
         frameRate = state.frameRate,
         roi = state.roi,
         onRoiChange = actions.onRoiChange,
+        visible = state.previewVisible,
+        onVisibleChange = actions.onPreviewVisibleChange,
         onPreviewTexture = actions.onPreviewTexture,
+        onPreviewTextureDestroyed = actions.onPreviewTextureDestroyed,
         onRetry = actions.onRetry,
     )
 }
 
 @Composable
 private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifier: Modifier) {
-    val session = state.calibrationSession
-    if (session != null) {
-        val width = state.imageWidth
-        val fit = fitLinear(session.points)
-        // nm per displayed pixel: the sign tells whether wavelength grows to the right.
-        val dispersion = fit?.let { (if (state.flipHorizontal) -it.slope else it.slope).toFloat() }
-        CalibrationPanel(
-            session = session,
-            toDisplayPixel = { raw -> displayToRaw(raw, state.flipHorizontal, width) },
-            fit = fit,
-            dispersion = dispersion,
-            hasSavedCalibration = state.calibration != null,
-            onAssign = actions.onAssignWavelength,
-            onRemove = actions.onRemoveCalibrationPoint,
-            onSave = actions.onSaveCalibration,
-            onCancel = actions.onCancelCalibration,
-            onClearSaved = actions.onClearCalibration,
-            modifier = modifier,
-        )
-        return
-    }
     ControlPanel(
         selectedTab = state.selectedTab,
         onTabSelected = actions.onTabSelected,
@@ -368,10 +336,11 @@ private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifie
             ControlPlaceholder(stringResource(R.string.controls_placeholder))
             return@ControlPanel
         }
+        val width = camera.info.width
         when (tab) {
             ControlTab.Roi -> RoiControls(
                 roi = state.roi,
-                imageWidth = camera.info.width,
+                imageWidth = width,
                 imageHeight = camera.info.height,
                 flipHorizontal = state.flipHorizontal,
                 onRoiChange = actions.onRoiChange,
@@ -390,6 +359,40 @@ private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifie
                 onSettingsChange = actions.onProcessingChange,
                 onResetHistory = actions.onResetHistory,
             )
+            ControlTab.Reference -> ReferenceControls(
+                dark = state.dark,
+                reference = state.reference,
+                roiPixels = state.roi.toPixels(width, camera.info.height),
+                flip = state.flipHorizontal,
+                currentExposure = state.cameraSettings.takeUnless { it.autoExposure }?.exposure,
+                displayMode = state.displayMode,
+                showReferenceCurve = state.showReferenceCurve,
+                onCaptureDark = actions.onCaptureDark,
+                onClearDark = actions.onClearDark,
+                onCaptureReference = actions.onCaptureReference,
+                onClearReference = actions.onClearReference,
+                onModeChange = actions.onDisplayModeChange,
+                onShowReferenceCurveChange = actions.onShowReferenceCurveChange,
+            )
+            ControlTab.Calibration -> {
+                val session = state.calibrationSession
+                val fit = session?.let { fitLinear(it.points) }
+                CalibrationTab(
+                    session = session,
+                    saved = state.calibration,
+                    savedDispersion = state.calibration?.displayDispersion(state.flipHorizontal, width),
+                    toDisplayPixel = { raw -> displayToRaw(raw, state.flipHorizontal, width) },
+                    fit = fit,
+                    // nm per displayed pixel: the sign tells whether wavelength grows to the right.
+                    dispersion = fit?.let { (if (state.flipHorizontal) -it.slope else it.slope).toFloat() },
+                    onStart = actions.onStartCalibration,
+                    onAssign = actions.onAssignWavelength,
+                    onRemove = actions.onRemoveCalibrationPoint,
+                    onSave = actions.onSaveCalibration,
+                    onCancel = actions.onCancelCalibration,
+                    onClearSaved = actions.onClearCalibration,
+                )
+            }
         }
     }
 }
@@ -398,12 +401,14 @@ private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifie
 private fun SpectrumCard(
     spectrumFlow: StateFlow<SpectrumFrame?>,
     state: SpectrometerUiState,
-    onChartTap: (Float, Float) -> Unit,
+    actions: ScreenActions,
     modifier: Modifier = Modifier,
 ) {
     // Collected here so that per-frame updates only recompose this card.
     val frame by spectrumFlow.collectAsStateWithLifecycle()
     val axis = chartAxis(state)
+    // A new zoom when the axis changes meaning (pixels <-> nm).
+    val zoom = rememberChartZoom(axis.calibrated)
 
     Surface(
         modifier = modifier,
@@ -411,42 +416,36 @@ private fun SpectrumCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    stringResource(R.string.spectrum_title),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                frame?.peaks?.firstOrNull()?.let { top ->
+        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.spectrum_title), style = MaterialTheme.typography.titleSmall)
+                val current = frame
+                current?.peaks?.firstOrNull()?.let { top ->
+                    val label = if (current.mode == DisplayMode.Transmission) R.string.spectrum_min else R.string.spectrum_max
                     Text(
-                        stringResource(R.string.spectrum_max, axis.label(top.exactPosition)),
+                        stringResource(label, axis.label(top.exactPosition)),
                         style = NumericTextStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                if (frame?.saturated == true) {
-                    Text(
-                        stringResource(R.string.camera_saturated),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ErrorRed,
-                    )
+                StatusBadges(frame, state, axis.calibrated)
+                if (zoom.isZoomed) {
+                    TextButton(onClick = zoom::reset, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(stringResource(R.string.chart_zoom_reset), style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                val (badge, badgeColor) = when {
-                    state.calibrationSession != null -> stringResource(R.string.spectrum_calibrating) to Cyan
-                    axis.calibrated -> stringResource(R.string.spectrum_calibrated) to SuccessGreen
-                    else -> stringResource(R.string.spectrum_uncalibrated) to Amber
+                IconButton(onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
+                    if (state.isExporting) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
+                    }
                 }
-                Text(badge, style = MaterialTheme.typography.labelSmall, color = badgeColor)
             }
-            Spacer(Modifier.height(6.dp))
 
             val current = frame
-            val yMax = when {
-                current == null -> 255f
-                state.processing.autoScale -> (current.values.max() * 1.1f).coerceAtLeast(1f)
-                else -> 255f
-            }
             val session = state.calibrationSession
             val lineMarkers = buildList {
                 if (session != null && state.imageWidth > 0) {
@@ -463,19 +462,54 @@ private fun SpectrumCard(
                 values = current?.values,
                 xStart = current?.let { axis.x(it.firstPixel.toFloat()) } ?: 0f,
                 xEnd = current?.let { axis.x(it.lastPixel.toFloat()) } ?: 1920f,
-                yMax = yMax,
+                yScale = yScaleFor(current?.mode ?: DisplayMode.Intensity, current?.values, state.processing.autoScale),
                 fillColorAt = if (axis.calibrated) ::wavelengthToColor else null,
                 peaks = current?.peaks.orEmpty().map {
                     PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
                 },
                 lineMarkers = lineMarkers,
+                reference = current?.reference?.takeIf { current.mode == DisplayMode.Intensity && state.showReferenceCurve },
                 clipped = current?.clipped,
+                zoom = zoom,
                 emptyHint = stringResource(R.string.spectrum_empty_hint),
-                onTap = if (session != null) onChartTap else null,
-                modifier = Modifier.weight(1f),
+                onTap = if (session != null) actions.onChartTap else null,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
             )
         }
     }
+}
+
+@Composable
+private fun StatusBadges(frame: SpectrumFrame?, state: SpectrometerUiState, calibrated: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (frame?.saturated == true) {
+            Badge(stringResource(R.string.camera_saturated), ErrorRed)
+        }
+        when (frame?.mode) {
+            DisplayMode.Transmission -> Badge(stringResource(R.string.mode_transmission_short), Cyan)
+            DisplayMode.Absorbance -> Badge(stringResource(R.string.mode_absorbance_short), Cyan)
+            else -> Unit
+        }
+        if (frame?.darkApplied == true) Badge(stringResource(R.string.badge_dark), MaterialTheme.colorScheme.onSurfaceVariant)
+        when {
+            state.calibrationSession != null -> Badge(stringResource(R.string.spectrum_calibrating), Cyan)
+            calibrated -> Badge(stringResource(R.string.spectrum_calibrated), SuccessGreen)
+            else -> Badge(stringResource(R.string.spectrum_uncalibrated), Amber)
+        }
+    }
+}
+
+@Composable
+private fun Badge(text: String, color: androidx.compose.ui.graphics.Color) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Clip,
+    )
 }
 
 /** Maps displayed pixel columns to chart x values: nm when calibrated, pixels otherwise. */
@@ -496,39 +530,6 @@ private fun chartAxis(state: SpectrometerUiState): ChartAxis {
         return ChartAxis(calibrated = true) { calibration.nmAtDisplay(it, state.flipHorizontal, width) }
     }
     return ChartAxis(calibrated = false) { it }
-}
-
-@Composable
-private fun DeviceStatus(camera: CameraState, permission: CameraPermission) {
-    val permissionMissing = permission == CameraPermission.Denied || permission == CameraPermission.PermanentlyDenied
-    val (color, text) = if (permissionMissing) {
-        MaterialTheme.colorScheme.error to stringResource(R.string.status_camera_permission)
-    } else when (camera) {
-        CameraState.Idle, CameraState.NoDevice ->
-            MaterialTheme.colorScheme.onSurfaceVariant to stringResource(R.string.status_disconnected)
-        is CameraState.WaitingForPermission -> Amber to stringResource(R.string.status_waiting_permission)
-        is CameraState.PermissionDenied ->
-            MaterialTheme.colorScheme.error to stringResource(R.string.status_permission_denied)
-        is CameraState.Opening -> Amber to stringResource(R.string.status_connecting)
-        is CameraState.Streaming -> SuccessGreen to stringResource(
-            R.string.status_connected, camera.info.deviceName, camera.info.width, camera.info.height,
-        )
-        is CameraState.Error -> MaterialTheme.colorScheme.error to stringResource(R.string.status_error)
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        StatusDot(color)
-        Spacer(Modifier.width(6.dp))
-        Text(text, style = NumericTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun StatusDot(color: Color) {
-    Spacer(
-        Modifier
-            .size(8.dp)
-            .background(color, CircleShape),
-    )
 }
 
 private val previewStream = StreamInfo("USB-ZH", 1920, 1080, FrameFormat.MJPEG, ExposureRange(1, 5000, 157))

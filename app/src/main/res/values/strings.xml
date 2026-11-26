@@ -6,7 +6,6 @@
     <string name="status_connected">%1$s · %2$d×%3$d</string>
     <string name="status_error">Device error</string>
 
-    <string name="action_calibrate">Calibrate</string>
     <string name="action_save">Save spectrum image</string>
 
     <string name="preview_no_device_title">No spectrometer connected</string>
@@ -88,4 +87,39 @@
     <string name="export_axis_nm">Wavelength (nm)</string>
     <string name="export_axis_px">Pixel</string>
     <string name="export_peaks">Peaks: %1$s</string>
+
+    <string name="tab_reference">Reference</string>
+    <string name="tab_calibration">Calibration</string>
+    <string name="preview_show">Show camera image</string>
+    <string name="preview_hide">Hide camera image</string>
+    <string name="chart_zoom_reset">Full view</string>
+    <string name="spectrum_min">Min: %1$s</string>
+    <string name="badge_dark">Dark</string>
+
+    <string name="mode_intensity">Intensity</string>
+    <string name="mode_transmission">Transmission</string>
+    <string name="mode_absorbance">Absorbance</string>
+    <string name="mode_transmission_short">Transm.</string>
+    <string name="mode_absorbance_short">Absorb.</string>
+
+    <string name="reference_dark_title">Dark frame</string>
+    <string name="reference_dark_hint">Cover the spectrometer input, wait until the curve settles, then capture. It is subtracted from every spectrum.</string>
+    <string name="reference_reference_title">Reference</string>
+    <string name="reference_reference_hint">Measure the light source without the sample (e.g. with an empty cuvette). Needed for transmission and absorbance.</string>
+    <string name="reference_capture">Capture</string>
+    <string name="reference_recapture">Capture again</string>
+    <string name="reference_clear">Delete</string>
+    <string name="reference_status_none">Not captured</string>
+    <string name="reference_status_active">Active (captured %1$s)</string>
+    <string name="reference_status_roi_changed">Not applied: the ROI or the mirroring changed since capture</string>
+    <string name="reference_status_exposure_changed">Captured %1$s with a different exposure – capture again</string>
+    <string name="reference_display">Display</string>
+    <string name="reference_show_curve">Show reference curve</string>
+
+    <string name="calibration_saved_title">Saved calibration</string>
+    <string name="calibration_none">Not calibrated yet. You need a CFL lamp.</string>
+    <string name="calibration_start">New calibration</string>
+
+    <string name="export_dark_subtracted">dark frame subtracted</string>
+    <string name="export_dips">Dips: %1$s</string>
 </resources>

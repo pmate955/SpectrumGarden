@@ -138,6 +138,20 @@ class UvcCameraController(context: Context) {
         oldTexture?.release()
     }
 
+    /**
+     * The view showing [texture] went away. Only detaches it if it is still the current one: when
+     * the view is recreated, the old texture can be destroyed after the new one arrived.
+     */
+    fun releasePreviewTexture(texture: SurfaceTexture) = handler.post {
+        if (texture === previewTexture) {
+            camera?.let { cam -> runCatching { cam.setPreviewDisplay(null as Surface?) } }
+            previewSurface?.release()
+            previewSurface = null
+            previewTexture = null
+        }
+        texture.release()
+    }
+
     fun applySettings(newSettings: CameraSettings) = handler.post {
         settings = newSettings
         applySettingsToCamera()

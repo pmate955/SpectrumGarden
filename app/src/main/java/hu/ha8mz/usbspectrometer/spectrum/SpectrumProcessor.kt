@@ -17,6 +17,12 @@ class SpectrumProcessor {
     @Volatile var roi: Roi = Roi()
     @Volatile var flipHorizontal: Boolean = true
     @Volatile var settings: ProcessingSettings = ProcessingSettings()
+    @Volatile var dark: StoredSpectrum? = null
+    @Volatile var reference: StoredSpectrum? = null
+    @Volatile var displayMode: DisplayMode = DisplayMode.Intensity
+
+    /** Raw time-averaged spectrum of the latest frame (before dark subtraction), for capturing. */
+    @Volatile private var latest: StoredSpectrum? = null
 
     @Volatile private var resetRequested = false
 
@@ -26,6 +32,14 @@ class SpectrumProcessor {
     private var clippedCounts = IntArray(0)
     private var accumulated: FloatArray? = null
     private var accumulatedKey: RoiPixels? = null
+
+    /**
+     * The current time-averaged spectrum, to be stored as dark frame or reference.
+     * [exposure] is recorded with it.
+     */
+    fun captureCurrent(exposure: Int?): StoredSpectrum? = latest?.let {
+        StoredSpectrum(it.roi, it.flip, it.values.copyOf(), exposure, System.currentTimeMillis())
+    }
 
     /** Discards the time-averaged history (e.g. after changing the light source). */
     fun resetHistory() {
@@ -69,13 +83,41 @@ class SpectrumProcessor {
             }
         }
 
-        val values = acc.copyOf()
+        val flip = flipHorizontal
+        latest = StoredSpectrum(px, flip, acc.copyOf(), null, 0L)
+
+        val darkValues = dark?.takeIf { it.matches(px, flip) }?.values
+        val intensity = FloatArray(n) { acc[it] - (darkValues?.get(it) ?: 0f) }
+        val referenceValues = reference?.takeIf { it.matches(px, flip) }?.values?.let { ref ->
+            FloatArray(n) { ref[it] - (darkValues?.get(it) ?: 0f) }
+        }
+        val mode = if (referenceValues == null) DisplayMode.Intensity else displayMode
+        val values = displayValues(mode, intensity, referenceValues)
+
         val peaks = if (settings.showPeaks) {
-            findPeaks(values).map { Peak(px.x0 + it, values[it], px.x0 + it + parabolicOffset(values, it)) }
+            // In transmission the interesting features are the dips (absorption lines).
+            val signal = FloatArray(n) { i ->
+                val v = values[i]
+                when {
+                    v.isNaN() -> 0f
+                    mode == DisplayMode.Transmission -> (1f - v).coerceAtLeast(0f)
+                    else -> v
+                }
+            }
+            findPeaks(signal).map { Peak(px.x0 + it, values[it], px.x0 + it + parabolicOffset(signal, it)) }
         } else {
             emptyList()
         }
-        return SpectrumFrame(values, px.x0, peaks, clipped)
+        return SpectrumFrame(
+            values = values,
+            firstPixel = px.x0,
+            peaks = peaks,
+            clipped = clipped,
+            intensity = intensity,
+            reference = referenceValues,
+            mode = mode,
+            darkApplied = darkValues != null,
+        )
     }
 
     /**

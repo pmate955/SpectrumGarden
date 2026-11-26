@@ -4,6 +4,7 @@ import hu.ha8mz.usbspectrometer.spectrum.Calibration
 import hu.ha8mz.usbspectrometer.spectrum.Peak
 import hu.ha8mz.usbspectrometer.spectrum.RoiPixels
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
+import hu.ha8mz.usbspectrometer.spectrum.YScale
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -23,8 +24,8 @@ class ExportSnapshot(
     val calibration: Calibration?,
     /** nm per displayed pixel of the calibration (positive), or null. */
     val dispersion: Float?,
-    /** Intensity shown at the top of the chart (255 = full scale). */
-    val yMax: Float,
+    /** Vertical scale of the chart (depends on the display mode). */
+    val yScale: YScale,
 ) {
     val isCalibrated: Boolean get() = wavelengths != null
 

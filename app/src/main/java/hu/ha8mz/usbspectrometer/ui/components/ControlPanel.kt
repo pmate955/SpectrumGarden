@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import hu.ha8mz.usbspectrometer.R
 import hu.ha8mz.usbspectrometer.ui.ControlTab
 
-/** Tabbed settings panel: ROI, camera controls and processing (smoothing). */
+/** Tabbed settings panel: ROI, camera, processing, reference and calibration. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ControlPanel(
@@ -37,9 +37,10 @@ fun ControlPanel(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column {
-            PrimaryTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab.ordinal,
                 containerColor = MaterialTheme.colorScheme.surface,
+                edgePadding = 0.dp,
             ) {
                 ControlTab.entries.forEach { tab ->
                     Tab(
@@ -79,4 +80,6 @@ private val ControlTab.titleRes: Int
         ControlTab.Roi -> R.string.tab_roi
         ControlTab.Camera -> R.string.tab_camera
         ControlTab.Processing -> R.string.tab_processing
+        ControlTab.Reference -> R.string.tab_reference
+        ControlTab.Calibration -> R.string.tab_calibration
     }

@@ -2,9 +2,11 @@ package hu.ha8mz.usbspectrometer.export
 
 import hu.ha8mz.usbspectrometer.spectrum.Calibration
 import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
+import hu.ha8mz.usbspectrometer.spectrum.DisplayMode
 import hu.ha8mz.usbspectrometer.spectrum.Peak
 import hu.ha8mz.usbspectrometer.spectrum.RoiPixels
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
+import hu.ha8mz.usbspectrometer.spectrum.yScaleFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,7 +29,7 @@ class CsvWriterTest {
             wavelengths = if (calibrated) floatArrayOf(450f, 450.5f, 451f) else null,
             calibration = if (calibrated) cal else null,
             dispersion = if (calibrated) 0.5f else null,
-            yMax = 255f,
+            yScale = yScaleFor(DisplayMode.Intensity, null, autoScale = false),
         )
     }
 
@@ -38,9 +40,9 @@ class CsvWriterTest {
         assertTrue(lines.first().startsWith("# source"))
         assertTrue(csv.contains("# exposure_ms: 66.4"))
         assertTrue(csv.contains("# peaks_nm: 450.5"))
-        val header = lines.indexOf("pixel,wavelength_nm,intensity,relative,clipped")
-        assertEquals("100,450.000,10.000,0.03922,0", lines[header + 1])
-        assertEquals("101,450.500,255.000,1.00000,1", lines[header + 2])
+        val header = lines.indexOf(CsvWriter.HEADER)
+        assertEquals("100,450.000,10.000,0.03922,0,,,", lines[header + 1])
+        assertEquals("101,450.500,255.000,1.00000,1,,,", lines[header + 2])
         assertEquals(header + 4, lines.size)
     }
 
@@ -49,11 +51,32 @@ class CsvWriterTest {
         val csv = CsvWriter.build(snapshot(calibrated = false))
         assertTrue(csv.contains("# calibration: none"))
         assertTrue(csv.contains("# peaks_px: 101.0"))
-        assertTrue(csv.lines().contains("102,,127.500,0.50000,0"))
+        assertTrue(csv.lines().contains("102,,127.500,0.50000,0,,,"))
     }
 
     @Test
     fun fileNameUsesTimestamp() {
         assertEquals("spectrum_2026-11-26_20-51-03", snapshot(true).baseFileName)
+    }
+
+    @Test
+    fun referenceAddsTransmissionAndAbsorbance() {
+        val frame = SpectrumFrame(
+            values = floatArrayOf(0.5f, Float.NaN),
+            firstPixel = 0,
+            peaks = emptyList(),
+            intensity = floatArrayOf(50f, 1f),
+            reference = floatArrayOf(100f, 1f),
+            mode = DisplayMode.Transmission,
+        )
+        val base = snapshot(calibrated = false)
+        val s = ExportSnapshot(
+            base.timestamp, base.deviceName, base.imageWidth, base.imageHeight, base.streamFormat, null,
+            base.roi, frame, null, null, null, base.yScale,
+        )
+        val csv = CsvWriter.build(s)
+        assertTrue(csv.contains("# display_mode: transmission"))
+        assertTrue(csv.lines().contains("0,,50.000,0.19608,0,100.000,0.50000,0.3010"))
+        assertTrue(csv.lines().contains("1,,1.000,0.00392,0,1.000,,"))
     }
 }

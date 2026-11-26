@@ -69,16 +69,25 @@ data class Peak(val position: Int, val value: Float, val exactPosition: Float = 
 /**
  * One processed spectrum.
  *
- * @param values intensity per column (0..255), smoothed
+ * @param values what the chart shows for [mode]: intensity (0..255), transmission (fraction,
+ *   1 = 100 %) or absorbance; NaN where undefined
  * @param firstPixel absolute display-pixel column of `values[0]`
  * @param clipped per sample: true if enough pixels of that column were clipped (sensor
  *   saturation) in the latest frame that its value is underestimated
+ * @param intensity smoothed intensity (0..255), dark frame subtracted if one applies
+ * @param reference dark-subtracted reference aligned with [values], if one applies
+ * @param mode the mode [values] are in (falls back to intensity without a reference)
+ * @param darkApplied whether a dark frame was subtracted
  */
 class SpectrumFrame(
     val values: FloatArray,
     val firstPixel: Int,
     val peaks: List<Peak>,
     val clipped: BooleanArray = BooleanArray(values.size),
+    val intensity: FloatArray = values,
+    val reference: FloatArray? = null,
+    val mode: DisplayMode = DisplayMode.Intensity,
+    val darkApplied: Boolean = false,
 ) {
     val lastPixel: Int get() = firstPixel + values.size - 1
     val saturated: Boolean get() = clipped.any { it }

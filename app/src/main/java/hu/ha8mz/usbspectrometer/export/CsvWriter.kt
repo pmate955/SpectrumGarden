@@ -2,12 +2,15 @@ package hu.ha8mz.usbspectrometer.export
 
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.log10
 
 /**
  * Spectrum as CSV: '#' comment lines with metadata, then one row per sample.
  * Comma separated with '.' decimals, so it loads unchanged in Python, R, LibreOffice, etc.
  */
 object CsvWriter {
+
+    const val HEADER = "pixel,wavelength_nm,intensity,relative,clipped,reference,transmission,absorbance"
 
     fun build(s: ExportSnapshot): String = buildString {
         fun meta(key: String, value: String) = append("# ").append(key).append(": ").append(value).append('\n')
@@ -30,22 +33,43 @@ object CsvWriter {
         } else {
             meta("calibration", "none")
         }
+        meta("display_mode", s.frame.mode.name.lowercase())
+        meta("dark_frame", if (s.frame.darkApplied) "subtracted" else "none")
+        meta("reference", if (s.frame.reference != null) "yes" else "none")
         val peaks = s.peakAxisValues().joinToString("; ") { (_, x) -> f(x, 1) }
         meta(if (s.isCalibrated) "peaks_nm" else "peaks_px", peaks.ifEmpty { "-" })
         meta(
-            "intensity",
-            "mean of the brightest tenth of the ROI rows per column (at least 3), 0-255 (255 = clipping); relative = intensity / 255; " +
-                "clipped = 1 if saturated pixels make the value an underestimate",
+            "columns",
+            "intensity = mean of the brightest tenth of the ROI rows per column (at least 3), " +
+                "dark frame subtracted, 0-255 (255 = clipping); relative = intensity / 255; " +
+                "clipped = 1 if saturated pixels make the value an underestimate; " +
+                "reference = dark-subtracted reference; transmission = intensity / reference; " +
+                "absorbance = -log10(transmission)",
         )
 
-        append("pixel,wavelength_nm,intensity,relative,clipped\n")
-        val values = s.frame.values
-        for (i in values.indices) {
+        append(HEADER).append('\n')
+        val intensity = s.frame.intensity
+        val reference = s.frame.reference
+        for (i in intensity.indices) {
             append(s.frame.firstPixel + i).append(',')
             s.wavelengths?.let { append(f(it[i], 3)) }
-            append(',').append(f(values[i], 3))
-            append(',').append(f(values[i] / 255f, 5))
+            append(',').append(f(intensity[i], 3))
+            append(',').append(f(intensity[i] / 255f, 5))
             append(',').append(if (s.frame.clipped.getOrElse(i) { false }) '1' else '0')
+            append(',')
+            if (reference != null) {
+                val r = reference[i]
+                append(f(r, 3))
+                if (r >= 3f) {
+                    val t = (intensity[i] / r).coerceAtLeast(0f)
+                    append(',').append(f(t, 5))
+                    append(',').append(f(-log10(t.coerceAtLeast(1e-3f)), 4))
+                } else {
+                    append(",,")
+                }
+            } else {
+                append(",,")
+            }
             append('\n')
         }
     }

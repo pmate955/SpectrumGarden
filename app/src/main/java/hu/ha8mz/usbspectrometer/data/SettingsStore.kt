@@ -47,6 +47,10 @@ class SettingsStore(context: Context) {
         putFloat("roi_height", r.height)
     }
 
+    fun loadPreviewVisible(): Boolean = prefs.getBoolean("preview_visible", true)
+
+    fun savePreviewVisible(visible: Boolean) = prefs.edit { putBoolean("preview_visible", visible) }
+
     fun loadFlip(): Boolean = prefs.getBoolean("flip_horizontal", true)
 
     fun saveFlip(flip: Boolean) = prefs.edit { putBoolean("flip_horizontal", flip) }
