@@ -55,4 +55,19 @@
     <string name="processing_auto_scale">Automatikus skála</string>
     <string name="processing_show_peaks">Csúcsok jelölése</string>
     <string name="processing_reset">Átlagolás nullázása</string>
+
+    <string name="spectrum_calibrated">KALIBRÁLVA</string>
+    <string name="spectrum_calibrating">KALIBRÁLÁS</string>
+
+    <string name="calibration_title">Kalibrálás</string>
+    <string name="calibration_step_select">Világítsd meg a spektrométert CFL izzóval, majd koppints egy csúcsra a grafikonon.</string>
+    <string name="calibration_step_assign">Kiválasztva: %1$s px. Válaszd ki a hullámhosszát:</string>
+    <string name="calibration_custom_nm">Egyéb hullámhossz (nm)</string>
+    <string name="calibration_add">Hozzáad</string>
+    <string name="calibration_dispersion">Diszperzió: %1$s nm/px</string>
+    <string name="calibration_rms">Illesztési hiba (RMS): %1$s nm</string>
+    <string name="calibration_wrong_direction">A hullámhossz jobbra csökken. Ellenőrizd a hozzárendelt vonalakat, vagy kapcsold át a „Kép tükrözése” opciót a ROI fülön, és kalibrálj újra.</string>
+    <string name="calibration_cancel">Mégse</string>
+    <string name="calibration_clear">Mentett törlése</string>
+    <string name="calibration_save">Mentés</string>
 </resources>

@@ -43,7 +43,6 @@
     <string name="action_grant">Allow</string>
     <string name="action_open_settings">Open settings</string>
 
-    <string name="spectrum_max_px">Max: %1$d px</string>
 
     <string name="roi_locate">Find spectrum</string>
     <string name="roi_reset">Reset</string>
@@ -60,4 +59,21 @@
     <string name="processing_auto_scale">Auto scale</string>
     <string name="processing_show_peaks">Show peaks</string>
     <string name="processing_reset">Reset averaging</string>
+
+    <string name="spectrum_max">Max: %1$s</string>
+    <string name="spectrum_calibrated">CALIBRATED</string>
+    <string name="spectrum_calibrating">CALIBRATING</string>
+
+    <string name="calibration_title">Calibration</string>
+    <string name="calibration_step_select">Light the spectrometer with a CFL lamp, then tap a peak on the chart.</string>
+    <string name="calibration_step_assign">Selected: %1$s px. Pick its wavelength:</string>
+    <string name="calibration_custom_nm">Other wavelength (nm)</string>
+    <string name="calibration_add">Add</string>
+    <string name="calibration_point">%1$s nm ← %2$s px</string>
+    <string name="calibration_dispersion">Dispersion: %1$s nm/px</string>
+    <string name="calibration_rms">Fit error (RMS): %1$s nm</string>
+    <string name="calibration_wrong_direction">Wavelength decreases to the right. Check the assigned lines, or toggle "Mirror image" on the ROI tab and calibrate again.</string>
+    <string name="calibration_cancel">Cancel</string>
+    <string name="calibration_clear">Delete saved</string>
+    <string name="calibration_save">Save</string>
 </resources>

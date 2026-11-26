@@ -1,9 +1,12 @@
 package hu.ha8mz.usbspectrometer.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -12,8 +15,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -40,6 +45,9 @@ import kotlin.math.roundToLong
 /** A labelled peak on the chart; [x] is in axis units. */
 class PeakMarker(val x: Float, val value: Float, val label: String)
 
+/** A full-height vertical marker (calibration point or selection); [x] is in axis units. */
+class LineMarker(val x: Float, val label: String?, val color: Color, val dashed: Boolean = false)
+
 /**
  * Spectrum plot: grid with axis labels, the spectrum as a line with the area below it filled,
  * and optional peak markers.
@@ -58,7 +66,10 @@ fun SpectrumChart(
     modifier: Modifier = Modifier,
     fillColorAt: ((Float) -> Color)? = null,
     peaks: List<PeakMarker> = emptyList(),
+    lineMarkers: List<LineMarker> = emptyList(),
     emptyHint: String? = null,
+    /** Called with the tapped x (axis units) and a touch tolerance (axis units). */
+    onTap: ((x: Float, tolerance: Float) -> Unit)? = null,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(color = ChartLabel, fontSize = 11.sp) }
@@ -67,7 +78,22 @@ fun SpectrumChart(
         TextStyle(color = Amber, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
     }
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    val tapHandler by rememberUpdatedState(onTap)
+    val range by rememberUpdatedState(xStart to xEnd)
+    val tapModifier = if (onTap == null) Modifier else Modifier.pointerInput(Unit) {
+        detectTapGestures { offset ->
+            val left = 4.dp.toPx()
+            val width = size.width - 8.dp.toPx()
+            if (width <= 0f) return@detectTapGestures
+            val (start, end) = range
+            val span = end - start
+            val x = start + (offset.x - left) / width * span
+            val tolerance = 24.dp.toPx() / width * kotlin.math.abs(span)
+            tapHandler?.invoke(x, tolerance)
+        }
+    }
+
+    Canvas(modifier = modifier.fillMaxSize().then(tapModifier)) {
         val plot = PlotArea(
             left = 4.dp.toPx(),
             top = 8.dp.toPx(),
@@ -84,6 +110,7 @@ fun SpectrumChart(
         if (values != null && values.size >= 2) {
             drawSpectrum(plot, values, fillColorAt)
             drawPeaks(plot, peaks, textMeasurer, peakStyle)
+            drawLineMarkers(plot, lineMarkers, textMeasurer, peakStyle)
         } else if (emptyHint != null) {
             val layout = textMeasurer.measure(emptyHint, hintStyle)
             drawText(
@@ -197,6 +224,33 @@ private fun DrawScope.drawPeaks(
         if (placed.any { it.overlaps(rect) }) continue
         placed.add(rect)
         drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
+        drawText(layout, topLeft = Offset(left + pad, top + pad / 2f))
+    }
+}
+
+private fun DrawScope.drawLineMarkers(
+    plot: PlotArea,
+    markers: List<LineMarker>,
+    textMeasurer: TextMeasurer,
+    style: TextStyle,
+) {
+    val pad = 3.dp.toPx()
+    for (marker in markers) {
+        val x = plot.xOf(marker.x)
+        if (x < plot.left || x > plot.right) continue
+        drawLine(
+            marker.color,
+            Offset(x, plot.top),
+            Offset(x, plot.bottom),
+            strokeWidth = 2.dp.toPx(),
+            pathEffect = if (marker.dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
+        )
+        val label = marker.label ?: continue
+        val layout = textMeasurer.measure(label, style.copy(color = marker.color))
+        val w = layout.size.width + 2 * pad
+        val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+        val top = plot.bottom - layout.size.height - 2 * pad
+        drawRoundRect(LabelBackground, Offset(left, top), Size(w, layout.size.height + pad), CornerRadius(4.dp.toPx()))
         drawText(layout, topLeft = Offset(left + pad, top + pad / 2f))
     }
 }

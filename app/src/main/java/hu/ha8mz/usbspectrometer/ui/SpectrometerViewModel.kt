@@ -5,11 +5,15 @@ import android.graphics.SurfaceTexture
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import hu.ha8mz.usbspectrometer.data.SettingsStore
+import hu.ha8mz.usbspectrometer.spectrum.Calibration
+import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
 import hu.ha8mz.usbspectrometer.spectrum.FrameStats
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumProcessor
+import hu.ha8mz.usbspectrometer.spectrum.displayToRaw
+import hu.ha8mz.usbspectrometer.spectrum.fitLinear
 import hu.ha8mz.usbspectrometer.usb.CameraSettings
 import hu.ha8mz.usbspectrometer.usb.CameraState
 import hu.ha8mz.usbspectrometer.usb.FrameListener
@@ -22,11 +26,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 enum class ControlTab { Roi, Camera, Processing }
 
 /** Runtime CAMERA permission; Android requires it for USB video class devices. */
 enum class CameraPermission { Unknown, Granted, Denied, PermanentlyDenied }
+
+/**
+ * An ongoing calibration: reference lines assigned so far, and the position (raw camera column)
+ * the user selected on the chart and has not yet assigned a wavelength to.
+ */
+data class CalibrationSession(
+    val points: List<CalibrationPoint> = emptyList(),
+    val selectedRawPixel: Float? = null,
+)
 
 data class SpectrometerUiState(
     val camera: CameraState = CameraState.Idle,
@@ -40,8 +54,12 @@ data class SpectrometerUiState(
     val roi: Roi = Roi(),
     val processing: ProcessingSettings = ProcessingSettings(),
     val selectedTab: ControlTab = ControlTab.Roi,
+    val calibration: Calibration? = null,
+    /** Non-null while calibration mode is open. */
+    val calibrationSession: CalibrationSession? = null,
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
+    val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
 }
 
 class SpectrometerViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +76,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             flipHorizontal = store.loadFlip(),
             roi = store.loadRoi(),
             processing = store.loadProcessing(),
+            calibration = store.loadCalibration(),
         ),
     )
     val uiState: StateFlow<SpectrometerUiState> = _uiState.asStateFlow()
@@ -166,6 +185,55 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun resetHistory() = processor.resetHistory()
+
+    // --- Calibration ---------------------------------------------------------------------------
+
+    fun startCalibration() = _uiState.update { it.copy(calibrationSession = CalibrationSession()) }
+
+    fun cancelCalibration() = _uiState.update { it.copy(calibrationSession = null) }
+
+    /**
+     * Selects the chart position the user tapped ([displayPixel], absolute display column).
+     * Snaps to the nearest detected peak within [tolerance] pixels, using its sub-pixel position.
+     */
+    fun selectCalibrationPosition(displayPixel: Float, tolerance: Float) {
+        val state = _uiState.value
+        if (state.calibrationSession == null || state.imageWidth == 0) return
+        val nearestPeak = _spectrum.value?.peaks
+            ?.minByOrNull { abs(it.exactPosition - displayPixel) }
+            ?.takeIf { abs(it.exactPosition - displayPixel) <= tolerance }
+        val position = nearestPeak?.exactPosition ?: displayPixel
+        val raw = displayToRaw(position, state.flipHorizontal, state.imageWidth)
+        _uiState.update { it.copy(calibrationSession = it.calibrationSession?.copy(selectedRawPixel = raw)) }
+    }
+
+    /** Assigns a wavelength to the selected position, replacing points at the same place or wavelength. */
+    fun assignCalibrationWavelength(nm: Float) = _uiState.update { state ->
+        val session = state.calibrationSession ?: return@update state
+        val raw = session.selectedRawPixel ?: return@update state
+        val points = session.points.filterNot { abs(it.rawPixel - raw) < 2f || abs(it.nm - nm) < 0.05f } +
+            CalibrationPoint(raw, nm)
+        state.copy(calibrationSession = CalibrationSession(points.sortedBy { it.nm }, selectedRawPixel = null))
+    }
+
+    fun removeCalibrationPoint(point: CalibrationPoint) = _uiState.update { state ->
+        val session = state.calibrationSession ?: return@update state
+        state.copy(calibrationSession = session.copy(points = session.points - point))
+    }
+
+    fun saveCalibration() {
+        val state = _uiState.value
+        val session = state.calibrationSession ?: return
+        if (state.imageWidth == 0 || fitLinear(session.points) == null) return
+        val calibration = Calibration(session.points, state.imageWidth)
+        store.saveCalibration(calibration)
+        _uiState.update { it.copy(calibration = calibration, calibrationSession = null) }
+    }
+
+    fun clearCalibration() {
+        store.saveCalibration(null)
+        _uiState.update { it.copy(calibration = null) }
+    }
 
     override fun onCleared() {
         camera.frameListener = null

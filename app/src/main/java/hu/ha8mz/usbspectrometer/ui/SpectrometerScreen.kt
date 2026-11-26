@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -50,10 +51,16 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import hu.ha8mz.usbspectrometer.R
+import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
 import hu.ha8mz.usbspectrometer.spectrum.Peak
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
+import hu.ha8mz.usbspectrometer.spectrum.displayToRaw
+import hu.ha8mz.usbspectrometer.spectrum.fitLinear
+import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
+import hu.ha8mz.usbspectrometer.ui.components.CalibrationPanel
+import hu.ha8mz.usbspectrometer.ui.components.LineMarker
 import hu.ha8mz.usbspectrometer.ui.components.CameraControls
 import hu.ha8mz.usbspectrometer.ui.components.CameraPreviewPane
 import hu.ha8mz.usbspectrometer.ui.components.ControlPanel
@@ -64,6 +71,7 @@ import hu.ha8mz.usbspectrometer.ui.components.RoiControls
 import hu.ha8mz.usbspectrometer.ui.components.SpectrumChart
 import hu.ha8mz.usbspectrometer.ui.components.sampleSpectrum
 import hu.ha8mz.usbspectrometer.ui.theme.Amber
+import hu.ha8mz.usbspectrometer.ui.theme.Cyan
 import hu.ha8mz.usbspectrometer.ui.theme.ErrorRed
 import hu.ha8mz.usbspectrometer.ui.theme.NumericTextStyle
 import hu.ha8mz.usbspectrometer.ui.theme.SpectrometerTheme
@@ -91,6 +99,12 @@ private class ScreenActions(
     val onResetRoi: () -> Unit = {},
     val onProcessingChange: ((ProcessingSettings) -> ProcessingSettings) -> Unit = {},
     val onResetHistory: () -> Unit = {},
+    val onChartTap: (Float, Float) -> Unit = { _, _ -> },
+    val onAssignWavelength: (Float) -> Unit = {},
+    val onRemoveCalibrationPoint: (CalibrationPoint) -> Unit = {},
+    val onSaveCalibration: () -> Unit = {},
+    val onCancelCalibration: () -> Unit = {},
+    val onClearCalibration: () -> Unit = {},
 )
 
 @Composable
@@ -147,6 +161,15 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onResetRoi = viewModel::resetRoi,
             onProcessingChange = viewModel::updateProcessing,
             onResetHistory = viewModel::resetHistory,
+            onCalibrate = {
+                if (state.calibrationSession == null) viewModel.startCalibration() else viewModel.cancelCalibration()
+            },
+            onChartTap = viewModel::selectCalibrationPosition,
+            onAssignWavelength = viewModel::assignCalibrationWavelength,
+            onRemoveCalibrationPoint = viewModel::removeCalibrationPoint,
+            onSaveCalibration = viewModel::saveCalibration,
+            onCancelCalibration = viewModel::cancelCalibration,
+            onClearCalibration = viewModel::clearCalibration,
         ),
     )
 }
@@ -170,7 +193,11 @@ private fun SpectrometerScreenContent(
                 },
                 actions = {
                     IconButton(onClick = actions.onCalibrate, enabled = state.isStreaming) {
-                        Icon(painterResource(R.drawable.ic_calibrate), stringResource(R.string.action_calibrate))
+                        Icon(
+                            painterResource(R.drawable.ic_calibrate),
+                            stringResource(R.string.action_calibrate),
+                            tint = if (state.calibrationSession != null) Cyan else LocalContentColor.current,
+                        )
                     }
                     IconButton(onClick = actions.onSave, enabled = state.isStreaming) {
                         Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
@@ -202,7 +229,8 @@ private fun LandscapeLayout(state: SpectrometerUiState, spectrum: StateFlow<Spec
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SpectrumCard(
             spectrumFlow = spectrum,
-            processing = state.processing,
+            state = state,
+            onChartTap = actions.onChartTap,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
@@ -231,7 +259,8 @@ private fun PortraitLayout(state: SpectrometerUiState, spectrum: StateFlow<Spect
         Preview(state, actions)
         SpectrumCard(
             spectrumFlow = spectrum,
-            processing = state.processing,
+            state = state,
+            onChartTap = actions.onChartTap,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -263,6 +292,27 @@ private fun Preview(state: SpectrometerUiState, actions: ScreenActions) {
 
 @Composable
 private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifier: Modifier) {
+    val session = state.calibrationSession
+    if (session != null) {
+        val width = state.imageWidth
+        val fit = fitLinear(session.points)
+        // nm per displayed pixel: the sign tells whether wavelength grows to the right.
+        val dispersion = fit?.let { (if (state.flipHorizontal) -it.slope else it.slope).toFloat() }
+        CalibrationPanel(
+            session = session,
+            toDisplayPixel = { raw -> displayToRaw(raw, state.flipHorizontal, width) },
+            fit = fit,
+            dispersion = dispersion,
+            hasSavedCalibration = state.calibration != null,
+            onAssign = actions.onAssignWavelength,
+            onRemove = actions.onRemoveCalibrationPoint,
+            onSave = actions.onSaveCalibration,
+            onCancel = actions.onCancelCalibration,
+            onClearSaved = actions.onClearCalibration,
+            modifier = modifier,
+        )
+        return
+    }
     ControlPanel(
         selectedTab = state.selectedTab,
         onTabSelected = actions.onTabSelected,
@@ -302,11 +352,13 @@ private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifie
 @Composable
 private fun SpectrumCard(
     spectrumFlow: StateFlow<SpectrumFrame?>,
-    processing: ProcessingSettings,
+    state: SpectrometerUiState,
+    onChartTap: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Collected here so that per-frame updates only recompose this card.
     val frame by spectrumFlow.collectAsStateWithLifecycle()
+    val axis = chartAxis(state)
 
     Surface(
         modifier = modifier,
@@ -322,7 +374,7 @@ private fun SpectrumCard(
                 )
                 frame?.peaks?.firstOrNull()?.let { top ->
                     Text(
-                        stringResource(R.string.spectrum_max_px, top.position),
+                        stringResource(R.string.spectrum_max, axis.label(top.exactPosition)),
                         style = NumericTextStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -335,34 +387,70 @@ private fun SpectrumCard(
                         color = ErrorRed,
                     )
                 }
-                Text(
-                    stringResource(R.string.spectrum_uncalibrated),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Amber,
-                )
+                val (badge, badgeColor) = when {
+                    state.calibrationSession != null -> stringResource(R.string.spectrum_calibrating) to Cyan
+                    axis.calibrated -> stringResource(R.string.spectrum_calibrated) to SuccessGreen
+                    else -> stringResource(R.string.spectrum_uncalibrated) to Amber
+                }
+                Text(badge, style = MaterialTheme.typography.labelSmall, color = badgeColor)
             }
             Spacer(Modifier.height(6.dp))
 
             val current = frame
             val yMax = when {
                 current == null -> 255f
-                processing.autoScale -> (current.values.max() * 1.1f).coerceAtLeast(1f)
+                state.processing.autoScale -> (current.values.max() * 1.1f).coerceAtLeast(1f)
                 else -> 255f
+            }
+            val session = state.calibrationSession
+            val lineMarkers = buildList {
+                if (session != null && state.imageWidth > 0) {
+                    session.points.forEach { p ->
+                        val x = displayToRaw(p.rawPixel, state.flipHorizontal, state.imageWidth)
+                        add(LineMarker(x, "%.1f".format(p.nm), Cyan))
+                    }
+                    session.selectedRawPixel?.let { raw ->
+                        add(LineMarker(displayToRaw(raw, state.flipHorizontal, state.imageWidth), null, Amber, dashed = true))
+                    }
+                }
             }
             SpectrumChart(
                 values = current?.values,
-                xStart = current?.firstPixel?.toFloat() ?: 0f,
-                xEnd = current?.lastPixel?.toFloat() ?: 1920f,
+                xStart = current?.let { axis.x(it.firstPixel.toFloat()) } ?: 0f,
+                xEnd = current?.let { axis.x(it.lastPixel.toFloat()) } ?: 1920f,
                 yMax = yMax,
-                peaks = current?.peaks.orEmpty().map { it.toMarker() },
+                fillColorAt = if (axis.calibrated) ::wavelengthToColor else null,
+                peaks = current?.peaks.orEmpty().map {
+                    PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
+                },
+                lineMarkers = lineMarkers,
                 emptyHint = stringResource(R.string.spectrum_empty_hint),
+                onTap = if (session != null) onChartTap else null,
                 modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
-private fun Peak.toMarker() = PeakMarker(position.toFloat(), value, position.toString())
+/** Maps displayed pixel columns to chart x values: nm when calibrated, pixels otherwise. */
+private class ChartAxis(val calibrated: Boolean, private val toX: (Float) -> Float) {
+    fun x(displayPixel: Float): Float = toX(displayPixel)
+    fun shortLabel(displayPixel: Float): String = "%.0f".format(toX(displayPixel))
+    fun label(displayPixel: Float): String = shortLabel(displayPixel) + if (calibrated) " nm" else " px"
+}
+
+private fun chartAxis(state: SpectrometerUiState): ChartAxis {
+    val calibration = state.calibration
+    val width = state.imageWidth
+    // While calibrating, positions are picked on the pixel axis. A saved calibration whose
+    // direction no longer matches the mirroring is not applied.
+    if (state.calibrationSession == null && calibration != null && width > 0 &&
+        calibration.displayDispersion(state.flipHorizontal, width) > 0f
+    ) {
+        return ChartAxis(calibrated = true) { calibration.nmAtDisplay(it, state.flipHorizontal, width) }
+    }
+    return ChartAxis(calibrated = false) { it }
+}
 
 @Composable
 private fun DeviceStatus(camera: CameraState, permission: CameraPermission) {

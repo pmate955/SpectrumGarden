@@ -60,8 +60,11 @@ data class ProcessingSettings(
     val showPeaks: Boolean = true,
 )
 
-/** A detected peak; [position] is the absolute display-pixel column, [value] is 0..255. */
-data class Peak(val position: Int, val value: Float)
+/**
+ * A detected peak. [position] is the absolute display-pixel column, [exactPosition] the same with
+ * sub-pixel precision, [value] the intensity (0..255).
+ */
+data class Peak(val position: Int, val value: Float, val exactPosition: Float = position.toFloat())
 
 /**
  * One processed spectrum.

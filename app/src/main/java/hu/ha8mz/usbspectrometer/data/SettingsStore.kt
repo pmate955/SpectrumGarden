@@ -2,6 +2,8 @@ package hu.ha8mz.usbspectrometer.data
 
 import android.content.Context
 import androidx.core.content.edit
+import hu.ha8mz.usbspectrometer.spectrum.Calibration
+import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
 import hu.ha8mz.usbspectrometer.usb.CameraSettings
@@ -66,5 +68,28 @@ class SettingsStore(context: Context) {
         putInt("filter", s.filter)
         putBoolean("auto_scale", s.autoScale)
         putBoolean("show_peaks", s.showPeaks)
+    }
+
+    /** Stored as "rawPixel:nm;rawPixel:nm;..." plus the image width. */
+    fun loadCalibration(): Calibration? {
+        val encoded = prefs.getString("calibration_points", null) ?: return null
+        val width = prefs.getInt("calibration_width", 0)
+        val points = encoded.split(';').mapNotNull { pair ->
+            val parts = pair.split(':')
+            val raw = parts.getOrNull(0)?.toFloatOrNull()
+            val nm = parts.getOrNull(1)?.toFloatOrNull()
+            if (raw != null && nm != null) CalibrationPoint(raw, nm) else null
+        }
+        return runCatching { Calibration(points, width) }.getOrNull()?.takeIf { width > 0 }
+    }
+
+    fun saveCalibration(calibration: Calibration?) = prefs.edit {
+        if (calibration == null) {
+            remove("calibration_points")
+            remove("calibration_width")
+        } else {
+            putString("calibration_points", calibration.points.joinToString(";") { "${it.rawPixel}:${it.nm}" })
+            putInt("calibration_width", calibration.imageWidth)
+        }
     }
 }

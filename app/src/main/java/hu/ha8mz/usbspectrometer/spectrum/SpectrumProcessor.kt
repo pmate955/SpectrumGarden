@@ -67,7 +67,7 @@ class SpectrumProcessor {
 
         val values = acc.copyOf()
         val peaks = if (settings.showPeaks) {
-            findPeaks(values).map { Peak(px.x0 + it, values[it]) }
+            findPeaks(values).map { Peak(px.x0 + it, values[it], px.x0 + it + parabolicOffset(values, it)) }
         } else {
             emptyList()
         }
