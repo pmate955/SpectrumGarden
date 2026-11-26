@@ -23,6 +23,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "USB Spectrometer"
+rootProject.name = "SpectrumGarden"
 include(":app")
  

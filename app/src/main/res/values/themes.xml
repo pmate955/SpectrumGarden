@@ -1,6 +1,6 @@
 <resources>
     <!-- Window theme only; all UI colors come from the Compose theme (ui/theme). -->
-    <style name="Theme.USBSpectrometer" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.SpectrumGarden" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
 </resources>

@@ -16,7 +16,7 @@ import java.io.OutputStream
 data class ExportResult(val pngUri: Uri, val csvUri: Uri, val shareable: Boolean, val location: String)
 
 /**
- * Saves the PNG to Pictures/USB Spectrometer and the CSV to Download/USB Spectrometer through
+ * Saves the PNG to Pictures/SpectrumGarden and the CSV to Download/SpectrumGarden through
  * MediaStore (no storage permission needed). On Android 9, where MediaStore has no relative
  * paths, the files go to the app's own external folder instead.
  */
@@ -82,6 +82,6 @@ class SpectrumExporter(private val context: Context) {
     }
 
     private companion object {
-        const val FOLDER = "USB Spectrometer"
+        const val FOLDER = "SpectrumGarden"
     }
 }

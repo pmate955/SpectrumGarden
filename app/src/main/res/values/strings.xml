@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">USB Spectrometer</string>
+    <string name="app_name">SpectrumGarden</string>
 
     <string name="status_disconnected">No device</string>
     <string name="status_connecting">Connecting…</string>

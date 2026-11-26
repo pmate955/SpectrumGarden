@@ -16,7 +16,7 @@ object CsvWriter {
         fun meta(key: String, value: String) = append("# ").append(key).append(": ").append(value).append('\n')
         fun f(value: Float, decimals: Int) = String.format(Locale.ROOT, "%.${decimals}f", value)
 
-        meta("source", "USB Spectrometer")
+        meta("source", "SpectrumGarden")
         meta("time", s.timestamp.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         meta("device", "${s.deviceName} ${s.imageWidth}x${s.imageHeight} ${s.streamFormat}")
         meta("exposure_ms", s.exposureMs?.let { f(it, 1) } ?: "auto")
