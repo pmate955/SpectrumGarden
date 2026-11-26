@@ -5,6 +5,9 @@ import android.graphics.SurfaceTexture
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import hu.ha8mz.usbspectrometer.data.SettingsStore
+import hu.ha8mz.usbspectrometer.export.ExportResult
+import hu.ha8mz.usbspectrometer.export.ExportSnapshot
+import hu.ha8mz.usbspectrometer.export.SpectrumExporter
 import hu.ha8mz.usbspectrometer.spectrum.Calibration
 import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
 import hu.ha8mz.usbspectrometer.spectrum.FrameStats
@@ -18,13 +21,17 @@ import hu.ha8mz.usbspectrometer.usb.CameraSettings
 import hu.ha8mz.usbspectrometer.usb.CameraState
 import hu.ha8mz.usbspectrometer.usb.FrameListener
 import hu.ha8mz.usbspectrometer.usb.UvcCameraController
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -37,6 +44,12 @@ enum class CameraPermission { Unknown, Granted, Denied, PermanentlyDenied }
  * An ongoing calibration: reference lines assigned so far, and the position (raw camera column)
  * the user selected on the chart and has not yet assigned a wavelength to.
  */
+/** One-off messages for the UI. */
+sealed interface UiEvent {
+    data class Exported(val result: ExportResult) : UiEvent
+    data class ExportFailed(val message: String) : UiEvent
+}
+
 data class CalibrationSession(
     val points: List<CalibrationPoint> = emptyList(),
     val selectedRawPixel: Float? = null,
@@ -57,6 +70,7 @@ data class SpectrometerUiState(
     val calibration: Calibration? = null,
     /** Non-null while calibration mode is open. */
     val calibrationSession: CalibrationSession? = null,
+    val isExporting: Boolean = false,
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
@@ -69,6 +83,10 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     private val frameStats = FrameStats()
     private val processor = SpectrumProcessor()
     private val locateRequested = AtomicBoolean(false)
+    private val exporter = SpectrumExporter(application)
+
+    private val _events = Channel<UiEvent>(Channel.BUFFERED)
+    val events: Flow<UiEvent> = _events.receiveAsFlow()
 
     private val _uiState = MutableStateFlow(
         SpectrometerUiState(
@@ -185,6 +203,49 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun resetHistory() = processor.resetHistory()
+
+    // --- Export --------------------------------------------------------------------------------
+
+    /** Saves the current spectrum as PNG + CSV. */
+    fun export() {
+        val state = _uiState.value
+        val frame = _spectrum.value ?: return
+        val info = (state.camera as? CameraState.Streaming)?.info ?: return
+        if (state.isExporting) return
+
+        val flip = state.flipHorizontal
+        val calibration = state.calibration?.takeIf {
+            state.calibrationSession == null && it.displayDispersion(flip, info.width) > 0f
+        }
+        val wavelengths = calibration?.let { cal ->
+            FloatArray(frame.values.size) { i -> cal.nmAtDisplay((frame.firstPixel + i).toFloat(), flip, info.width) }
+        }
+        val snapshot = ExportSnapshot(
+            timestamp = LocalDateTime.now(),
+            deviceName = info.deviceName,
+            imageWidth = info.width,
+            imageHeight = info.height,
+            streamFormat = info.format.name,
+            exposureMs = state.cameraSettings.takeUnless { it.autoExposure }?.let { it.exposure / 10f },
+            roi = state.roi.toPixels(info.width, info.height),
+            frame = frame,
+            wavelengths = wavelengths,
+            calibration = calibration,
+            dispersion = calibration?.displayDispersion(flip, info.width),
+            yMax = if (state.processing.autoScale) (frame.values.max() * 1.1f).coerceAtLeast(1f) else 255f,
+        )
+
+        _uiState.update { it.copy(isExporting = true) }
+        viewModelScope.launch {
+            try {
+                _events.send(UiEvent.Exported(exporter.export(snapshot)))
+            } catch (e: Exception) {
+                _events.send(UiEvent.ExportFailed(e.message ?: e.javaClass.simpleName))
+            } finally {
+                _uiState.update { it.copy(isExporting = false) }
+            }
+        }
+    }
 
     // --- Calibration ---------------------------------------------------------------------------
 

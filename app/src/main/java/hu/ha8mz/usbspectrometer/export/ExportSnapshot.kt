@@ -1,0 +1,49 @@
+package hu.ha8mz.usbspectrometer.export
+
+import hu.ha8mz.usbspectrometer.spectrum.Calibration
+import hu.ha8mz.usbspectrometer.spectrum.Peak
+import hu.ha8mz.usbspectrometer.spectrum.RoiPixels
+import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/** Everything needed to write one spectrum to PNG / CSV, frozen at the moment of saving. */
+class ExportSnapshot(
+    val timestamp: LocalDateTime,
+    val deviceName: String,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val streamFormat: String,
+    /** Exposure in ms, or null for automatic exposure. */
+    val exposureMs: Float?,
+    val roi: RoiPixels,
+    val frame: SpectrumFrame,
+    /** Wavelength of each sample in nm, or null if not calibrated. */
+    val wavelengths: FloatArray?,
+    val calibration: Calibration?,
+    /** nm per displayed pixel of the calibration (positive), or null. */
+    val dispersion: Float?,
+    /** Intensity shown at the top of the chart (255 = full scale). */
+    val yMax: Float,
+) {
+    val isCalibrated: Boolean get() = wavelengths != null
+
+    /** Axis value (nm or pixel) of a displayed pixel column. */
+    fun axisValue(displayPixel: Float): Float {
+        val w = wavelengths ?: return displayPixel
+        val i = displayPixel - frame.firstPixel
+        val i0 = i.toInt().coerceIn(0, w.lastIndex)
+        val i1 = (i0 + 1).coerceAtMost(w.lastIndex)
+        val t = (i - i0).coerceIn(0f, 1f)
+        return w[i0] + (w[i1] - w[i0]) * t
+    }
+
+    fun peakAxisValues(): List<Pair<Peak, Float>> = frame.peaks.map { it to axisValue(it.exactPosition) }
+
+    /** Base file name without extension, e.g. "spectrum_2026-11-26_20-51-03". */
+    val baseFileName: String get() = "spectrum_" + timestamp.format(FILE_TIME)
+
+    companion object {
+        private val FILE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
+    }
+}

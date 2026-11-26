@@ -91,7 +91,19 @@ class SpectrumProcessorTest {
     fun reportsSaturation() {
         val p = processor(flip = false)
         assertFalse(p.process(bandFrame { 200 }, width, height)!!.saturated)
-        assertTrue(p.process(bandFrame { 255 }, width, height)!!.saturated)
+        val clipped = p.process(bandFrame { if (it in 50..59) 255 else 100 }, width, height)!!
+        assertTrue(clipped.saturated)
+        assertTrue(clipped.clipped[55])
+        assertFalse(clipped.clipped[40])
+    }
+
+    @Test
+    fun singleHotPixelIsNotReportedAsSaturation() {
+        val data = ByteArray(width * height)
+        for (y in 45..54) for (x in 0 until width) data[y * width + x] = 100
+        data[50 * width + 70] = 255.toByte()
+        val frame = processor(flip = false).process(ByteBuffer.wrap(data), width, height)!!
+        assertFalse(frame.saturated)
     }
 
     @Test

@@ -70,4 +70,16 @@
     <string name="calibration_cancel">Mégse</string>
     <string name="calibration_clear">Mentett törlése</string>
     <string name="calibration_save">Mentés</string>
+
+    <string name="action_share">Megosztás</string>
+    <string name="export_saved">Mentve ide: %1$s</string>
+    <string name="export_failed">A mentés nem sikerült: %1$s</string>
+    <string name="export_share_title">Spektrum megosztása</string>
+    <string name="export_exposure">Expozíció: %1$s</string>
+    <string name="export_exposure_auto">automatikus</string>
+    <string name="export_calibration">Kalibrálva: %1$s nm/px, RMS %2$s nm, %3$d referenciavonal</string>
+    <string name="export_uncalibrated">Nincs kalibrálva – a tengely szenzorpixeleket mutat</string>
+    <string name="export_axis_nm">Hullámhossz (nm)</string>
+    <string name="export_axis_px">Pixel</string>
+    <string name="export_peaks">Csúcsok: %1$s</string>
 </resources>

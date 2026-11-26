@@ -23,6 +23,7 @@ class SpectrumProcessor {
     private val smoother = GaussianSmoother()
     private var raw = FloatArray(0)
     private var filtered = FloatArray(0)
+    private var clippedCounts = IntArray(0)
     private var accumulated: FloatArray? = null
     private var accumulatedKey: RoiPixels? = null
 
@@ -44,8 +45,11 @@ class SpectrumProcessor {
         if (raw.size != n) {
             raw = FloatArray(n)
             filtered = FloatArray(n)
+            clippedCounts = IntArray(n)
         }
-        val saturated = averageColumns(luma, width, px, flipHorizontal, raw)
+        averageColumns(luma, width, px, flipHorizontal, raw, clippedCounts)
+        val minClipped = minClippedPixels(px.height)
+        val clipped = BooleanArray(n) { clippedCounts[it] >= minClipped }
 
         smoother.smooth(raw, filterSigma(settings.filter), filtered)
 
@@ -71,7 +75,7 @@ class SpectrumProcessor {
         } else {
             emptyList()
         }
-        return SpectrumFrame(values, px.x0, peaks, saturated)
+        return SpectrumFrame(values, px.x0, peaks, clipped)
     }
 
     /**
@@ -143,6 +147,13 @@ class SpectrumProcessor {
         const val MIN_LOCATED_ROWS = 4
         const val SATURATION_VALUE = 250
 
+        /**
+         * A column counts as clipped only if at least 2 of its pixels (or 2 % of the rows) are
+         * saturated, so a single hot pixel or MJPEG artefact does not raise the warning.
+         */
+        fun minClippedPixels(rows: Int): Int =
+            if (rows <= 3) 1 else maxOf(2, kotlin.math.ceil(rows * 0.02).toInt())
+
         /** Filter 0..100 maps to a Gaussian sigma of 0..8 samples. */
         fun filterSigma(filter: Int): Float = filter.coerceIn(0, 100) / 100f * 8f
 
@@ -152,29 +163,29 @@ class SpectrumProcessor {
             return s * s
         }
 
-        /** Column averages of the ROI rows; returns true if any pixel was saturated. */
+        /** Column averages of the ROI rows, plus the number of saturated pixels per column. */
         fun averageColumns(
             luma: ByteBuffer,
             width: Int,
             px: RoiPixels,
             flip: Boolean,
             out: FloatArray,
-        ): Boolean {
+            clippedCounts: IntArray,
+        ) {
             out.fill(0f)
-            var saturated = false
+            clippedCounts.fill(0)
             for (y in px.y0 until px.y1) {
                 val row = y * width
                 for (i in 0 until px.width) {
                     val displayX = px.x0 + i
                     val rawX = if (flip) width - 1 - displayX else displayX
                     val v = luma.get(row + rawX).toInt() and 0xFF
-                    if (v >= SATURATION_VALUE) saturated = true
+                    if (v >= SATURATION_VALUE) clippedCounts[i]++
                     out[i] += v.toFloat()
                 }
             }
             val rows = px.height.toFloat()
             for (i in out.indices) out[i] /= rows
-            return saturated
         }
     }
 }

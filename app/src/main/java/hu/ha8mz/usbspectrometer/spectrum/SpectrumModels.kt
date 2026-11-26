@@ -71,13 +71,15 @@ data class Peak(val position: Int, val value: Float, val exactPosition: Float = 
  *
  * @param values intensity per column (0..255), smoothed
  * @param firstPixel absolute display-pixel column of `values[0]`
- * @param saturated true if any pixel inside the ROI was clipped in the latest frame
+ * @param clipped per sample: true if enough pixels of that column were clipped (sensor
+ *   saturation) in the latest frame that its value is underestimated
  */
 class SpectrumFrame(
     val values: FloatArray,
     val firstPixel: Int,
     val peaks: List<Peak>,
-    val saturated: Boolean,
+    val clipped: BooleanArray = BooleanArray(values.size),
 ) {
     val lastPixel: Int get() = firstPixel + values.size - 1
+    val saturated: Boolean get() = clipped.any { it }
 }

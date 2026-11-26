@@ -76,4 +76,16 @@
     <string name="calibration_cancel">Cancel</string>
     <string name="calibration_clear">Delete saved</string>
     <string name="calibration_save">Save</string>
+
+    <string name="action_share">Share</string>
+    <string name="export_saved">Saved to %1$s</string>
+    <string name="export_failed">Saving failed: %1$s</string>
+    <string name="export_share_title">Share spectrum</string>
+    <string name="export_exposure">Exposure: %1$s</string>
+    <string name="export_exposure_auto">auto</string>
+    <string name="export_calibration">Calibrated: %1$s nm/px, RMS %2$s nm, %3$d reference lines</string>
+    <string name="export_uncalibrated">Not calibrated – the axis shows sensor pixels</string>
+    <string name="export_axis_nm">Wavelength (nm)</string>
+    <string name="export_axis_px">Pixel</string>
+    <string name="export_peaks">Peaks: %1$s</string>
 </resources>

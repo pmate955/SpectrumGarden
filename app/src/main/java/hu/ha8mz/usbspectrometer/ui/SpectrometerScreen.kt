@@ -25,12 +25,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -38,6 +43,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -112,6 +118,37 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = LocalActivity.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is UiEvent.Exported -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.export_saved, event.result.location),
+                        actionLabel = if (event.result.shareable) context.getString(R.string.action_share) else null,
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = "*/*"
+                            putParcelableArrayListExtra(
+                                Intent.EXTRA_STREAM,
+                                arrayListOf(event.result.pngUri, event.result.csvUri),
+                            )
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(share, context.getString(R.string.export_share_title)))
+                    }
+                }
+                is UiEvent.ExportFailed -> snackbarHostState.showSnackbar(
+                    context.getString(R.string.export_failed, event.message),
+                    withDismissAction = true,
+                )
+            }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val permission = when {
@@ -141,7 +178,9 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
     SpectrometerScreenContent(
         state = state,
         spectrum = viewModel.spectrum,
+        snackbarHostState = snackbarHostState,
         actions = ScreenActions(
+            onSave = viewModel::export,
             onTabSelected = viewModel::selectTab,
             onRetry = viewModel::retryConnection,
             onPreviewTexture = viewModel::setPreviewTexture,
@@ -180,9 +219,11 @@ private fun SpectrometerScreenContent(
     state: SpectrometerUiState,
     spectrum: StateFlow<SpectrumFrame?>,
     actions: ScreenActions,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -199,8 +240,12 @@ private fun SpectrometerScreenContent(
                             tint = if (state.calibrationSession != null) Cyan else LocalContentColor.current,
                         )
                     }
-                    IconButton(onClick = actions.onSave, enabled = state.isStreaming) {
-                        Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
+                    IconButton(onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
+                        if (state.isExporting) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -424,6 +469,7 @@ private fun SpectrumCard(
                     PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
                 },
                 lineMarkers = lineMarkers,
+                clipped = current?.clipped,
                 emptyHint = stringResource(R.string.spectrum_empty_hint),
                 onTap = if (session != null) onChartTap else null,
                 modifier = Modifier.weight(1f),
@@ -489,7 +535,7 @@ private val previewStream = StreamInfo("USB-ZH", 1920, 1080, FrameFormat.MJPEG, 
 
 private fun previewFrame(): SpectrumFrame {
     val values = sampleSpectrum(350f, 800f, points = 960).map { it * 230f }.toFloatArray()
-    return SpectrumFrame(values, 192, listOf(Peak(192 + 700, values[700])), saturated = false)
+    return SpectrumFrame(values, 192, listOf(Peak(192 + 700, values[700])))
 }
 
 @Preview(widthDp = 891, heightDp = 411)

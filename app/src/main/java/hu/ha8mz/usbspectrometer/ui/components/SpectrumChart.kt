@@ -28,6 +28,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import hu.ha8mz.usbspectrometer.spectrum.formatTick
+import hu.ha8mz.usbspectrometer.spectrum.isMultipleOf
+import hu.ha8mz.usbspectrometer.spectrum.niceStep
 import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
 import hu.ha8mz.usbspectrometer.ui.theme.Amber
 import hu.ha8mz.usbspectrometer.ui.theme.ChartGrid
@@ -37,10 +40,6 @@ import hu.ha8mz.usbspectrometer.ui.theme.ChartLine
 import hu.ha8mz.usbspectrometer.ui.theme.SpectrometerTheme
 import kotlin.math.ceil
 import kotlin.math.exp
-import kotlin.math.floor
-import kotlin.math.log10
-import kotlin.math.pow
-import kotlin.math.roundToLong
 
 /** A labelled peak on the chart; [x] is in axis units. */
 class PeakMarker(val x: Float, val value: Float, val label: String)
@@ -67,6 +66,8 @@ fun SpectrumChart(
     fillColorAt: ((Float) -> Color)? = null,
     peaks: List<PeakMarker> = emptyList(),
     lineMarkers: List<LineMarker> = emptyList(),
+    /** Per sample: true where the sensor clipped; shown as red bands. */
+    clipped: BooleanArray? = null,
     emptyHint: String? = null,
     /** Called with the tapped x (axis units) and a touch tolerance (axis units). */
     onTap: ((x: Float, tolerance: Float) -> Unit)? = null,
@@ -108,6 +109,7 @@ fun SpectrumChart(
         drawGrid(plot, textMeasurer, labelStyle)
 
         if (values != null && values.size >= 2) {
+            if (clipped != null) drawClipped(plot, clipped)
             drawSpectrum(plot, values, fillColorAt)
             drawPeaks(plot, peaks, textMeasurer, peakStyle)
             drawLineMarkers(plot, lineMarkers, textMeasurer, peakStyle)
@@ -156,10 +158,10 @@ private fun DrawScope.drawGrid(plot: PlotArea, textMeasurer: TextMeasurer, label
     var x = ceil(plot.xStart / step) * step
     while (x <= plot.xEnd) {
         val px = plot.xOf(x)
-        val isMajor = isMultiple(x, major)
+        val isMajor = isMultipleOf(x, major)
         drawLine(if (isMajor) ChartGridMajor else ChartGrid, Offset(px, plot.top), Offset(px, plot.bottom), thin)
         if (isMajor) {
-            val layout = textMeasurer.measure(formatAxis(x), labelStyle)
+            val layout = textMeasurer.measure(formatTick(x), labelStyle)
             val labelX = (px - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
             drawText(layout, topLeft = Offset(labelX, plot.bottom + 3.dp.toPx()))
         }
@@ -199,6 +201,26 @@ private fun DrawScope.drawSpectrum(plot: PlotArea, values: FloatArray, fillColor
     drawPath(area, brush)
     drawPath(line, ChartLine, style = Stroke(width = 1.5.dp.toPx()))
 }
+
+/** Red translucent bands over clipped samples, with a solid strip at the top. */
+private fun DrawScope.drawClipped(plot: PlotArea, clipped: BooleanArray) {
+    if (clipped.size < 2) return
+    val step = plot.width / (clipped.size - 1)
+    var i = 0
+    while (i < clipped.size) {
+        if (!clipped[i]) { i++; continue }
+        var j = i
+        while (j + 1 < clipped.size && clipped[j + 1]) j++
+        val left = (plot.left + step * i - step / 2f).coerceAtLeast(plot.left)
+        val right = (plot.left + step * j + step / 2f).coerceAtMost(plot.right)
+        val w = maxOf(right - left, 2.dp.toPx())
+        drawRect(ClippedColor.copy(alpha = 0.18f), Offset(left, plot.top), Size(w, plot.height))
+        drawRect(ClippedColor, Offset(left, plot.top), Size(w, 4.dp.toPx()))
+        i = j + 1
+    }
+}
+
+private val ClippedColor = Color(0xFFFF5252)
 
 private fun DrawScope.drawPeaks(
     plot: PlotArea,
@@ -255,26 +277,8 @@ private fun DrawScope.drawLineMarkers(
     }
 }
 
-private fun niceStep(rough: Float): Float {
-    if (rough <= 0f) return 1f
-    val magnitude = 10f.pow(floor(log10(rough)))
-    val n = rough / magnitude
-    val nice = when {
-        n < 1.5f -> 1f
-        n < 3.5f -> 2f
-        n < 7.5f -> 5f
-        else -> 10f
-    }
-    return nice * magnitude
-}
 
-private fun isMultiple(x: Float, step: Float): Boolean {
-    val q = x / step
-    return kotlin.math.abs(q - q.roundToLong()) < 1e-3
-}
 
-private fun formatAxis(x: Float): String =
-    if (x == floor(x)) x.toLong().toString() else "%.1f".format(x)
 
 private val NeutralFill = Color(0xFF8FA3BF)
 private val LabelBackground = Color(0xCC0D1117)
