@@ -1,17 +1,24 @@
-﻿<resources>
+<resources>
     <string name="app_name">USB Spectrometer</string>
-    <string name="input_source_label">Input:</string>
-    <string name="input_source_auto">Automatic (USB, otherwise phone)</string>
-    <string name="input_source_usb">USB camera</string>
-    <string name="input_source_phone">Phone camera</string>
-    <string name="up">Up</string>
-    <string name="down">Down</string>
-    <string name="left">Left</string>
-    <string name="right">Right</string>
-    <string name="width_minus">Width -</string>
-    <string name="width_plus">Width +</string>
-    <string name="camera_permission_required">Camera permission is required.</string>
-    <string name="usb_camera_not_found_fallback">USB camera not available, phone camera enabled.</string>
-    <string name="uvc_mode_title">USB UVC Mode</string>
-    <string name="uvc_camera_error">UVC camera error.</string>
+
+    <string name="status_disconnected">No device</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">%1$s · %2$d×%3$d</string>
+    <string name="status_error">Device error</string>
+
+    <string name="action_calibrate">Calibrate</string>
+    <string name="action_save">Save spectrum image</string>
+
+    <string name="preview_no_device_title">No spectrometer connected</string>
+    <string name="preview_no_device_subtitle">Connect the spectrometer with a USB OTG adapter.</string>
+    <string name="preview_error_title">Camera error</string>
+
+    <string name="spectrum_title">Spectrum</string>
+    <string name="spectrum_uncalibrated">UNCALIBRATED</string>
+    <string name="spectrum_empty_hint">Waiting for camera data…</string>
+
+    <string name="tab_roi">ROI</string>
+    <string name="tab_camera">Camera</string>
+    <string name="tab_processing">Processing</string>
+    <string name="controls_placeholder">Settings become available once the spectrometer is connected.</string>
 </resources>

@@ -1,0 +1,21 @@
+<resources>
+    <string name="status_disconnected">Nincs eszköz</string>
+    <string name="status_connecting">Csatlakozás…</string>
+    <string name="status_error">Eszközhiba</string>
+
+    <string name="action_calibrate">Kalibrálás</string>
+    <string name="action_save">Spektrumkép mentése</string>
+
+    <string name="preview_no_device_title">Nincs csatlakoztatott spektrométer</string>
+    <string name="preview_no_device_subtitle">Csatlakoztasd a spektrométert USB OTG adapterrel.</string>
+    <string name="preview_error_title">Kamerahiba</string>
+
+    <string name="spectrum_title">Spektrum</string>
+    <string name="spectrum_uncalibrated">NINCS KALIBRÁLVA</string>
+    <string name="spectrum_empty_hint">Várakozás a kamera adataira…</string>
+
+    <string name="tab_roi">ROI</string>
+    <string name="tab_camera">Kamera</string>
+    <string name="tab_processing">Feldolgozás</string>
+    <string name="controls_placeholder">A beállítások a spektrométer csatlakoztatása után érhetők el.</string>
+</resources>
