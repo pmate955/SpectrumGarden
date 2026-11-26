@@ -34,7 +34,7 @@ object CsvWriter {
         meta(if (s.isCalibrated) "peaks_nm" else "peaks_px", peaks.ifEmpty { "-" })
         meta(
             "intensity",
-            "column average of the ROI rows, 0-255; relative = intensity / 255; " +
+            "mean of the brightest tenth of the ROI rows per column (at least 3), 0-255 (255 = clipping); relative = intensity / 255; " +
                 "clipped = 1 if saturated pixels make the value an underestimate",
         )
 

@@ -98,6 +98,21 @@ class SpectrumProcessorTest {
     }
 
     @Test
+    fun brightCenterRowsReachFullScaleBeforeEdgesDo() {
+        // ROI rows 47..52: the middle two rows are near clipping, the outer ones much dimmer.
+        val data = ByteArray(width * height)
+        for (x in 0 until width) {
+            for ((y, v) in listOf(47 to 60, 48 to 150, 49 to 245, 50 to 245, 51 to 150, 52 to 60)) {
+                data[y * width + x] = v.toByte()
+            }
+        }
+        val frame = processor(flip = false).process(ByteBuffer.wrap(data), width, height)!!
+        // A plain mean would give 151.7; the brightest 3 rows give (245 + 245 + 150) / 3.
+        assertEquals(213.3f, frame.values[100], 0.1f)
+        assertFalse(frame.saturated)
+    }
+
+    @Test
     fun singleHotPixelIsNotReportedAsSaturation() {
         val data = ByteArray(width * height)
         for (y in 45..54) for (x in 0 until width) data[y * width + x] = 100

@@ -154,8 +154,11 @@ class SpectrumProcessor {
         fun minClippedPixels(rows: Int): Int =
             if (rows <= 3) 1 else maxOf(2, kotlin.math.ceil(rows * 0.02).toInt())
 
-        /** Filter 0..100 maps to a Gaussian sigma of 0..8 samples. */
-        fun filterSigma(filter: Int): Float = filter.coerceIn(0, 100) / 100f * 8f
+        /**
+         * Filter 0..100 maps to a Gaussian sigma of 0..4 samples. Kept moderate because the
+         * spectral lines of gas discharge lamps are only a few pixels wide.
+         */
+        fun filterSigma(filter: Int): Float = filter.coerceIn(0, 100) / 100f * 4f
 
         /** Speed 1..100 maps to an exponential smoothing factor; 100 means no smoothing. */
         fun speedToAlpha(speed: Int): Float {
@@ -163,7 +166,18 @@ class SpectrumProcessor {
             return s * s
         }
 
-        /** Column averages of the ROI rows, plus the number of saturated pixels per column. */
+        /** Number of brightest rows averaged per column: a tenth of the ROI, at least 3. */
+        fun brightRowCount(rows: Int): Int = maxOf(minOf(rows, 3), kotlin.math.ceil(rows / 10f).toInt())
+
+        /**
+         * Per column, the mean of the brightest tenth of the ROI rows, plus the number of
+         * saturated pixels per column.
+         *
+         * The band is brighter in its middle than at its edges, so a plain mean over all rows
+         * stays well below 255 when the middle rows already clip. Averaging only the brightest
+         * rows makes 255 (100 %) coincide with the onset of clipping, while still averaging
+         * enough pixels to keep the noise low. It also follows a slightly tilted band.
+         */
         fun averageColumns(
             luma: ByteBuffer,
             width: Int,
@@ -172,20 +186,24 @@ class SpectrumProcessor {
             out: FloatArray,
             clippedCounts: IntArray,
         ) {
-            out.fill(0f)
-            clippedCounts.fill(0)
-            for (y in px.y0 until px.y1) {
-                val row = y * width
-                for (i in 0 until px.width) {
-                    val displayX = px.x0 + i
-                    val rawX = if (flip) width - 1 - displayX else displayX
-                    val v = luma.get(row + rawX).toInt() and 0xFF
-                    if (v >= SATURATION_VALUE) clippedCounts[i]++
-                    out[i] += v.toFloat()
+            val rows = px.height
+            val take = brightRowCount(rows)
+            val column = IntArray(rows)
+            for (i in 0 until px.width) {
+                val displayX = px.x0 + i
+                val rawX = if (flip) width - 1 - displayX else displayX
+                var clipped = 0
+                for (r in 0 until rows) {
+                    val v = luma.get((px.y0 + r) * width + rawX).toInt() and 0xFF
+                    if (v >= SATURATION_VALUE) clipped++
+                    column[r] = v
                 }
+                column.sort()
+                var sum = 0
+                for (r in rows - take until rows) sum += column[r]
+                out[i] = sum / take.toFloat()
+                clippedCounts[i] = clipped
             }
-            val rows = px.height.toFloat()
-            for (i in out.indices) out[i] /= rows
         }
     }
 }
