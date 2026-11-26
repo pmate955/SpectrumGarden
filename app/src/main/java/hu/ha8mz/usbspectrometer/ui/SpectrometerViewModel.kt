@@ -105,6 +105,8 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             roi = store.loadRoi(),
             processing = store.loadProcessing(),
             previewVisible = store.loadPreviewVisible(),
+            dark = store.loadDark(),
+            reference = store.loadReference(),
             calibration = store.loadCalibration(),
         ),
     )
@@ -121,6 +123,8 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             processor.roi = it.roi
             processor.flipHorizontal = it.flipHorizontal
             processor.settings = it.processing
+            processor.dark = it.dark
+            processor.reference = it.reference
         }
         camera.frameListener = FrameListener { luma, width, height ->
             frameStats.onFrame(luma, width, height)
@@ -176,14 +180,11 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     fun releasePreviewTexture(texture: SurfaceTexture) = camera.releasePreviewTexture(texture)
 
-    /** Opening the calibration tab starts a calibration; leaving it discards an unsaved one. */
+    /** Leaving the calibration tab discards an unsaved calibration. */
     fun selectTab(tab: ControlTab) = _uiState.update {
         it.copy(
             selectedTab = tab,
-            calibrationSession = when {
-                tab != ControlTab.Calibration -> null
-                else -> it.calibrationSession ?: CalibrationSession()
-            },
+            calibrationSession = if (tab == ControlTab.Calibration) it.calibrationSession else null,
         )
     }
 
@@ -240,11 +241,13 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         val dark = processor.captureCurrent(currentExposure()) ?: return
         processor.dark = dark
         _uiState.update { it.copy(dark = dark) }
+        store.saveDark(dark)
     }
 
     fun clearDark() {
         processor.dark = null
         _uiState.update { it.copy(dark = null) }
+        store.saveDark(null)
     }
 
     /** Stores the current spectrum as reference (light source without the sample). */
@@ -252,12 +255,14 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         val reference = processor.captureCurrent(currentExposure()) ?: return
         processor.reference = reference
         _uiState.update { it.copy(reference = reference) }
+        store.saveReference(reference)
     }
 
     fun clearReference() {
         processor.reference = null
         processor.displayMode = DisplayMode.Intensity
         _uiState.update { it.copy(reference = null, displayMode = DisplayMode.Intensity) }
+        store.saveReference(null)
     }
 
     fun setDisplayMode(mode: DisplayMode) {

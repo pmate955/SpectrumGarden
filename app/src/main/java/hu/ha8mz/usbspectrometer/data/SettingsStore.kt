@@ -6,6 +6,8 @@ import hu.ha8mz.usbspectrometer.spectrum.Calibration
 import hu.ha8mz.usbspectrometer.spectrum.CalibrationPoint
 import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
+import hu.ha8mz.usbspectrometer.spectrum.RoiPixels
+import hu.ha8mz.usbspectrometer.spectrum.StoredSpectrum
 import hu.ha8mz.usbspectrometer.usb.CameraSettings
 
 /** Persists the user's camera, ROI and processing settings in SharedPreferences. */
@@ -73,6 +75,49 @@ class SettingsStore(context: Context) {
         putBoolean("auto_scale", s.autoScale)
         putBoolean("show_peaks", s.showPeaks)
     }
+
+    fun loadDark(): StoredSpectrum? = loadSpectrum("dark")
+
+    fun saveDark(spectrum: StoredSpectrum?) = saveSpectrum("dark", spectrum)
+
+    fun loadReference(): StoredSpectrum? = loadSpectrum("reference")
+
+    fun saveReference(spectrum: StoredSpectrum?) = saveSpectrum("reference", spectrum)
+
+    /**
+     * A dark frame / reference as "x0,x1,y0,y1|flip|exposure|time|v0;v1;...".
+     * Exposure is empty for automatic exposure.
+     */
+    private fun saveSpectrum(key: String, spectrum: StoredSpectrum?) = prefs.edit {
+        if (spectrum == null) {
+            remove(key)
+        } else {
+            val r = spectrum.roi
+            val encoded = listOf(
+                "${r.x0},${r.x1},${r.y0},${r.y1}",
+                spectrum.flip.toString(),
+                spectrum.exposure?.toString() ?: "",
+                spectrum.capturedAtMillis.toString(),
+                spectrum.values.joinToString(";"),
+            ).joinToString("|")
+            putString(key, encoded)
+        }
+    }
+
+    private fun loadSpectrum(key: String): StoredSpectrum? = runCatching {
+        val parts = prefs.getString(key, null)?.split('|') ?: return null
+        val (x0, x1, y0, y1) = parts[0].split(',').map { it.toInt() }
+        val values = parts[4].split(';').map { it.toFloat() }.toFloatArray()
+        val roi = RoiPixels(x0, x1, y0, y1)
+        if (values.size != roi.width) return null
+        StoredSpectrum(
+            roi = roi,
+            flip = parts[1].toBoolean(),
+            values = values,
+            exposure = parts[2].toIntOrNull(),
+            capturedAtMillis = parts[3].toLong(),
+        )
+    }.getOrNull()
 
     /** Stored as "rawPixel:nm;rawPixel:nm;..." plus the image width. */
     fun loadCalibration(): Calibration? {
