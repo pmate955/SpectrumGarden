@@ -268,8 +268,6 @@ class UvcCameraController(context: Context) {
             exp.setAuto(settings.autoExposure)
             if (!settings.autoExposure) exp.setExposure(settings.exposure)
         }
-        runCatching { cam.setGain(settings.gainPercent) }
-            .onFailure { Log.w(TAG, "Setting gain failed", it) }
         runCatching { cam.setAutoWhiteBlance(settings.autoWhiteBalance) }
             .onFailure { Log.w(TAG, "Setting white balance failed", it) }
     }

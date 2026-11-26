@@ -33,7 +33,6 @@
     <string name="camera_auto_exposure">Automatikus expozíció</string>
     <string name="camera_exposure">Expozíció</string>
     <string name="camera_exposure_unsupported">A kamera nem adja meg az expozíciós tartományt.</string>
-    <string name="camera_gain">Erősítés</string>
     <string name="camera_auto_white_balance">Automatikus fehéregyensúly</string>
 
     <string name="status_camera_permission">Kamera engedély szükséges</string>

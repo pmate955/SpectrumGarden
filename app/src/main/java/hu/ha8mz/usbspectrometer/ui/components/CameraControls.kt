@@ -29,7 +29,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-/** Camera tab: stream info, signal level, exposure, gain and white balance. */
+/** Camera tab: stream info, signal level, exposure and white balance. */
 @Composable
 fun CameraControls(
     stream: StreamInfo,
@@ -79,12 +79,6 @@ fun CameraControls(
             )
         }
 
-        LabeledSlider(
-            label = stringResource(R.string.camera_gain),
-            valueText = "${settings.gainPercent} %",
-            value = settings.gainPercent / 100f,
-            onValueChange = { t -> onSettingsChange { it.copy(gainPercent = (t * 100).roundToInt()) } },
-        )
 
         SwitchRow(
             label = stringResource(R.string.camera_auto_white_balance),

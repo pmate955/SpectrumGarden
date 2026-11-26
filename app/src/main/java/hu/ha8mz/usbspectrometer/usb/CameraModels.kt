@@ -31,7 +31,6 @@ data class ExposureRange(val min: Int, val max: Int, val default: Int)
 data class CameraSettings(
     val autoExposure: Boolean = false,
     val exposure: Int = 625, // 62.5 ms, same as Theremino's "-4" (2^-4 s)
-    val gainPercent: Int = 0,
     val autoWhiteBalance: Boolean = false,
 )
 

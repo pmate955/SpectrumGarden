@@ -117,7 +117,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         return CameraSettings(
             autoExposure = prefs.getBoolean(KEY_AUTO_EXPOSURE, defaults.autoExposure),
             exposure = prefs.getInt(KEY_EXPOSURE, defaults.exposure),
-            gainPercent = prefs.getInt(KEY_GAIN, defaults.gainPercent),
             autoWhiteBalance = prefs.getBoolean(KEY_AWB, defaults.autoWhiteBalance),
         )
     }
@@ -125,7 +124,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     private fun saveSettings(settings: CameraSettings) = prefs.edit {
         putBoolean(KEY_AUTO_EXPOSURE, settings.autoExposure)
         putInt(KEY_EXPOSURE, settings.exposure)
-        putInt(KEY_GAIN, settings.gainPercent)
         putBoolean(KEY_AWB, settings.autoWhiteBalance)
     }
 
@@ -133,7 +131,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         const val STATS_INTERVAL_MS = 500L
         const val KEY_AUTO_EXPOSURE = "auto_exposure"
         const val KEY_EXPOSURE = "exposure"
-        const val KEY_GAIN = "gain"
         const val KEY_AWB = "auto_white_balance"
     }
 }
