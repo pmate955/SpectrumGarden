@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import hu.ha8mz.usbspectrometer.R
+import hu.ha8mz.usbspectrometer.spectrum.Roi
 import hu.ha8mz.usbspectrometer.ui.CameraPermission
 import hu.ha8mz.usbspectrometer.usb.CameraState
 import hu.ha8mz.usbspectrometer.ui.theme.NumericTextStyle
@@ -47,6 +48,8 @@ fun CameraPreviewPane(
     onRequestCameraPermission: () -> Unit,
     flipHorizontal: Boolean,
     frameRate: Float,
+    roi: Roi,
+    onRoiChange: (Roi) -> Unit,
     onPreviewTexture: (SurfaceTexture?) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -98,16 +101,19 @@ fun CameraPreviewPane(
                 onAction = onRetry,
             )
             is CameraState.Opening -> CircularProgressIndicator()
-            is CameraState.Streaming -> Text(
-                text = String.format(Locale.ROOT, "%.0f fps", frameRate),
-                style = NumericTextStyle,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
+            is CameraState.Streaming -> {
+                RoiOverlay(roi = roi, onRoiChange = onRoiChange)
+                Text(
+                    text = String.format(Locale.ROOT, "%.0f fps", frameRate),
+                    style = NumericTextStyle,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
             is CameraState.Error -> PaneMessage(
                 title = stringResource(R.string.preview_error_title),
                 subtitle = camera.message,

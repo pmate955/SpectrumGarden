@@ -1,0 +1,80 @@
+package hu.ha8mz.usbspectrometer.spectrum
+
+import kotlin.math.roundToInt
+
+/**
+ * Region of the camera image the spectrum is read from, in normalized coordinates (0..1) of the
+ * *displayed* image, i.e. after the optional horizontal flip. Columns along X become spectrum
+ * samples; the rows inside the band are averaged.
+ */
+data class Roi(
+    val startX: Float = 0.10f,
+    val endX: Float = 0.60f,
+    val centerY: Float = 0.51f,
+    val height: Float = 0.03f,
+) {
+    /** Keeps the ROI inside the image and not smaller than a few pixels. */
+    fun normalized(): Roi {
+        val h = height.coerceIn(MIN_HEIGHT, 1f)
+        val s = startX.coerceIn(0f, 1f - MIN_WIDTH)
+        val e = endX.coerceIn(s + MIN_WIDTH, 1f)
+        val cy = centerY.coerceIn(h / 2f, 1f - h / 2f)
+        return Roi(s, e, cy, h)
+    }
+
+    /** Pixel bounds (display coordinates, end exclusive) for an image of the given size. */
+    fun toPixels(imageWidth: Int, imageHeight: Int): RoiPixels {
+        val r = normalized()
+        // Rounding (not truncation) so that one-pixel steps in normalized units are never lost
+        // to floating point error.
+        val x0 = (r.startX * imageWidth).roundToInt().coerceIn(0, imageWidth - 2)
+        val x1 = (r.endX * imageWidth).roundToInt().coerceIn(x0 + 2, imageWidth)
+        val rows = (r.height * imageHeight).roundToInt().coerceIn(1, imageHeight)
+        val y0 = (r.centerY * imageHeight - rows / 2f).roundToInt().coerceIn(0, imageHeight - rows)
+        return RoiPixels(x0, x1, y0, y0 + rows)
+    }
+
+    companion object {
+        const val MIN_WIDTH = 0.02f
+        const val MIN_HEIGHT = 0.002f
+    }
+}
+
+data class RoiPixels(val x0: Int, val x1: Int, val y0: Int, val y1: Int) {
+    val width: Int get() = x1 - x0
+    val height: Int get() = y1 - y0
+}
+
+/**
+ * Smoothing and display options, modelled on Theremino Spectrometer.
+ *
+ * @param risingSpeed  1..100, how fast the curve follows increasing intensity (100 = instantly)
+ * @param fallingSpeed 1..100, the same for decreasing intensity
+ * @param filter       0..100, strength of the spatial (along-wavelength) smoothing
+ */
+data class ProcessingSettings(
+    val risingSpeed: Int = 30,
+    val fallingSpeed: Int = 30,
+    val filter: Int = 30,
+    val autoScale: Boolean = false,
+    val showPeaks: Boolean = true,
+)
+
+/** A detected peak; [position] is the absolute display-pixel column, [value] is 0..255. */
+data class Peak(val position: Int, val value: Float)
+
+/**
+ * One processed spectrum.
+ *
+ * @param values intensity per column (0..255), smoothed
+ * @param firstPixel absolute display-pixel column of `values[0]`
+ * @param saturated true if any pixel inside the ROI was clipped in the latest frame
+ */
+class SpectrumFrame(
+    val values: FloatArray,
+    val firstPixel: Int,
+    val peaks: List<Peak>,
+    val saturated: Boolean,
+) {
+    val lastPixel: Int get() = firstPixel + values.size - 1
+}

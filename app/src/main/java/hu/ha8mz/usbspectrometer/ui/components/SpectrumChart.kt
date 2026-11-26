@@ -5,19 +5,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
+import hu.ha8mz.usbspectrometer.ui.theme.Amber
 import hu.ha8mz.usbspectrometer.ui.theme.ChartGrid
 import hu.ha8mz.usbspectrometer.ui.theme.ChartGridMajor
 import hu.ha8mz.usbspectrometer.ui.theme.ChartLabel
@@ -25,38 +32,58 @@ import hu.ha8mz.usbspectrometer.ui.theme.ChartLine
 import hu.ha8mz.usbspectrometer.ui.theme.SpectrometerTheme
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
+/** A labelled peak on the chart; [x] is in axis units. */
+class PeakMarker(val x: Float, val value: Float, val label: String)
 
 /**
- * Spectrum plot: wavelength grid with labels, and the spectrum drawn as a line with the area
- * below it filled in the color of each wavelength.
+ * Spectrum plot: grid with axis labels, the spectrum as a line with the area below it filled,
+ * and optional peak markers.
  *
- * @param spectrum intensity samples (0..1) evenly spaced between [minNm] and [maxNm], or null.
+ * @param values intensity samples evenly spaced from [xStart] to [xEnd] (axis units)
+ * @param yMax intensity drawn at the top of the plot
+ * @param fillColorAt color of the fill at an x position (wavelength colors once calibrated);
+ *   null draws a neutral fill
  */
 @Composable
 fun SpectrumChart(
-    spectrum: FloatArray?,
-    minNm: Float,
-    maxNm: Float,
+    values: FloatArray?,
+    xStart: Float,
+    xEnd: Float,
+    yMax: Float,
     modifier: Modifier = Modifier,
+    fillColorAt: ((Float) -> Color)? = null,
+    peaks: List<PeakMarker> = emptyList(),
     emptyHint: String? = null,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(color = ChartLabel, fontSize = 11.sp) }
     val hintStyle = remember { TextStyle(color = ChartLabel, fontSize = 14.sp) }
+    val peakStyle = remember {
+        TextStyle(color = Amber, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val labelBand = 20.dp.toPx()
-        val plotLeft = 4.dp.toPx()
-        val plotTop = 8.dp.toPx()
-        val plotRight = size.width - 4.dp.toPx()
-        val plotBottom = size.height - labelBand
-        if (plotRight <= plotLeft || plotBottom <= plotTop) return@Canvas
+        val plot = PlotArea(
+            left = 4.dp.toPx(),
+            top = 8.dp.toPx(),
+            right = size.width - 4.dp.toPx(),
+            bottom = size.height - 20.dp.toPx(),
+            xStart = xStart,
+            xEnd = if (xEnd > xStart) xEnd else xStart + 1f,
+            yMax = yMax.coerceAtLeast(1e-3f),
+        )
+        if (plot.width <= 0f || plot.height <= 0f) return@Canvas
 
-        val plot = PlotArea(plotLeft, plotTop, plotRight, plotBottom, minNm, maxNm)
         drawGrid(plot, textMeasurer, labelStyle)
 
-        if (spectrum != null && spectrum.size >= 2) {
-            drawSpectrum(plot, spectrum)
+        if (values != null && values.size >= 2) {
+            drawSpectrum(plot, values, fillColorAt)
+            drawPeaks(plot, peaks, textMeasurer, peakStyle)
         } else if (emptyHint != null) {
             val layout = textMeasurer.measure(emptyHint, hintStyle)
             drawText(
@@ -75,64 +102,128 @@ private class PlotArea(
     val top: Float,
     val right: Float,
     val bottom: Float,
-    val minNm: Float,
-    val maxNm: Float,
+    val xStart: Float,
+    val xEnd: Float,
+    val yMax: Float,
 ) {
     val width get() = right - left
     val height get() = bottom - top
-    fun xOf(nm: Float): Float = left + (nm - minNm) / (maxNm - minNm) * width
+    fun xOf(x: Float): Float = left + (x - xStart) / (xEnd - xStart) * width
+    fun yOf(v: Float): Float = bottom - (v / yMax).coerceIn(0f, 1f) * height
 }
 
 private fun DrawScope.drawGrid(plot: PlotArea, textMeasurer: TextMeasurer, labelStyle: TextStyle) {
     val thin = 1.dp.toPx()
 
-    // Horizontal lines at 25 % steps.
     for (i in 0..4) {
         val y = plot.bottom - plot.height * i / 4f
         drawLine(if (i == 0) ChartGridMajor else ChartGrid, Offset(plot.left, y), Offset(plot.right, y), thin)
     }
 
-    // Vertical lines: minor every 10 nm, major (labelled) every 50 nm.
-    var nm = ceil(plot.minNm / MINOR_STEP_NM) * MINOR_STEP_NM
-    while (nm <= plot.maxNm) {
-        val x = plot.xOf(nm)
-        val isMajor = nm.toInt() % MAJOR_STEP_NM == 0
-        drawLine(if (isMajor) ChartGridMajor else ChartGrid, Offset(x, plot.top), Offset(x, plot.bottom), thin)
+    // Major step: a "nice" number giving roughly 8 labels; minor lines at a fifth of it.
+    val major = niceStep((plot.xEnd - plot.xStart) / 8f)
+    val minor = major / 5f
+    val drawMinor = plot.width / ((plot.xEnd - plot.xStart) / minor) >= 6.dp.toPx()
+    val step = if (drawMinor) minor else major
+
+    var x = ceil(plot.xStart / step) * step
+    while (x <= plot.xEnd) {
+        val px = plot.xOf(x)
+        val isMajor = isMultiple(x, major)
+        drawLine(if (isMajor) ChartGridMajor else ChartGrid, Offset(px, plot.top), Offset(px, plot.bottom), thin)
         if (isMajor) {
-            val layout = textMeasurer.measure(nm.toInt().toString(), labelStyle)
-            val labelX = (x - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
+            val layout = textMeasurer.measure(formatAxis(x), labelStyle)
+            val labelX = (px - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
             drawText(layout, topLeft = Offset(labelX, plot.bottom + 3.dp.toPx()))
         }
-        nm += MINOR_STEP_NM
+        x += step
     }
 }
 
-private fun DrawScope.drawSpectrum(plot: PlotArea, spectrum: FloatArray) {
-    val lastIndex = spectrum.lastIndex
-    fun x(i: Int) = plot.left + plot.width * i / lastIndex
-    fun y(i: Int) = plot.bottom - plot.height * spectrum[i].coerceIn(0f, 1f)
+private fun DrawScope.drawSpectrum(plot: PlotArea, values: FloatArray, fillColorAt: ((Float) -> Color)?) {
+    val last = values.lastIndex
+    fun sx(i: Int) = plot.left + plot.width * i / last
+    fun sy(i: Int) = plot.yOf(values[i])
 
     val line = Path().apply {
-        moveTo(x(0), y(0))
-        for (i in 1..lastIndex) lineTo(x(i), y(i))
+        moveTo(sx(0), sy(0))
+        for (i in 1..last) lineTo(sx(i), sy(i))
     }
     val area = Path().apply {
         addPath(line)
-        lineTo(x(lastIndex), plot.bottom)
-        lineTo(x(0), plot.bottom)
+        lineTo(sx(last), plot.bottom)
+        lineTo(sx(0), plot.bottom)
         close()
     }
 
-    val stops = Array(GRADIENT_STOPS) { i ->
-        val t = i / (GRADIENT_STOPS - 1f)
-        t to wavelengthToColor(plot.minNm + t * (plot.maxNm - plot.minNm))
+    val brush = if (fillColorAt != null) {
+        val stops = Array(GRADIENT_STOPS) { i ->
+            val t = i / (GRADIENT_STOPS - 1f)
+            t to fillColorAt(plot.xStart + t * (plot.xEnd - plot.xStart))
+        }
+        Brush.horizontalGradient(*stops, startX = plot.left, endX = plot.right)
+    } else {
+        Brush.verticalGradient(
+            listOf(NeutralFill.copy(alpha = 0.55f), NeutralFill.copy(alpha = 0.12f)),
+            startY = plot.top,
+            endY = plot.bottom,
+        )
     }
-    drawPath(area, Brush.horizontalGradient(*stops, startX = plot.left, endX = plot.right))
+    drawPath(area, brush)
     drawPath(line, ChartLine, style = Stroke(width = 1.5.dp.toPx()))
 }
 
-private const val MINOR_STEP_NM = 10f
-private const val MAJOR_STEP_NM = 50
+private fun DrawScope.drawPeaks(
+    plot: PlotArea,
+    peaks: List<PeakMarker>,
+    textMeasurer: TextMeasurer,
+    style: TextStyle,
+) {
+    val placed = ArrayList<Rect>()
+    val pad = 3.dp.toPx()
+    for (peak in peaks) {
+        val x = plot.xOf(peak.x)
+        if (x < plot.left || x > plot.right) continue
+        val y = plot.yOf(peak.value)
+        drawLine(Amber.copy(alpha = 0.55f), Offset(x, y), Offset(x, plot.bottom), strokeWidth = 1.dp.toPx())
+
+        val layout = textMeasurer.measure(peak.label, style)
+        val w = layout.size.width + 2 * pad
+        val h = layout.size.height + pad
+        val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+        val top = (y - h - 4.dp.toPx()).coerceAtLeast(plot.top)
+        val rect = Rect(Offset(left, top), Size(w, h))
+        // Peaks come highest first; skip labels that would cover an already placed one.
+        if (placed.any { it.overlaps(rect) }) continue
+        placed.add(rect)
+        drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
+        drawText(layout, topLeft = Offset(left + pad, top + pad / 2f))
+    }
+}
+
+private fun niceStep(rough: Float): Float {
+    if (rough <= 0f) return 1f
+    val magnitude = 10f.pow(floor(log10(rough)))
+    val n = rough / magnitude
+    val nice = when {
+        n < 1.5f -> 1f
+        n < 3.5f -> 2f
+        n < 7.5f -> 5f
+        else -> 10f
+    }
+    return nice * magnitude
+}
+
+private fun isMultiple(x: Float, step: Float): Boolean {
+    val q = x / step
+    return kotlin.math.abs(q - q.roundToLong()) < 1e-3
+}
+
+private fun formatAxis(x: Float): String =
+    if (x == floor(x)) x.toLong().toString() else "%.1f".format(x)
+
+private val NeutralFill = Color(0xFF8FA3BF)
+private val LabelBackground = Color(0xCC0D1117)
 private const val GRADIENT_STOPS = 96
 
 /** Synthetic grow-light-like spectrum, used only for previews. */
@@ -151,8 +242,29 @@ internal fun sampleSpectrum(minNm: Float, maxNm: Float, points: Int = 400): Floa
 
 @Preview(widthDp = 720, heightDp = 300, backgroundColor = 0xFF151B23, showBackground = true)
 @Composable
-private fun SpectrumChartPreview() {
+private fun CalibratedChartPreview() {
     SpectrometerTheme {
-        SpectrumChart(spectrum = sampleSpectrum(350f, 800f), minNm = 350f, maxNm = 800f)
+        SpectrumChart(
+            values = sampleSpectrum(350f, 800f),
+            xStart = 350f,
+            xEnd = 800f,
+            yMax = 1f,
+            fillColorAt = ::wavelengthToColor,
+            peaks = listOf(PeakMarker(664f, 0.85f, "664"), PeakMarker(455f, 0.75f, "455")),
+        )
+    }
+}
+
+@Preview(widthDp = 720, heightDp = 300, backgroundColor = 0xFF151B23, showBackground = true)
+@Composable
+private fun PixelChartPreview() {
+    SpectrometerTheme {
+        SpectrumChart(
+            values = sampleSpectrum(350f, 800f),
+            xStart = 192f,
+            xEnd = 1152f,
+            yMax = 1f,
+            peaks = listOf(PeakMarker(870f, 0.85f, "870 px")),
+        )
     }
 }

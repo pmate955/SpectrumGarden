@@ -50,13 +50,21 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import hu.ha8mz.usbspectrometer.R
+import hu.ha8mz.usbspectrometer.spectrum.Peak
+import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
+import hu.ha8mz.usbspectrometer.spectrum.Roi
+import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
 import hu.ha8mz.usbspectrometer.ui.components.CameraControls
 import hu.ha8mz.usbspectrometer.ui.components.CameraPreviewPane
 import hu.ha8mz.usbspectrometer.ui.components.ControlPanel
 import hu.ha8mz.usbspectrometer.ui.components.ControlPlaceholder
+import hu.ha8mz.usbspectrometer.ui.components.PeakMarker
+import hu.ha8mz.usbspectrometer.ui.components.ProcessingControls
+import hu.ha8mz.usbspectrometer.ui.components.RoiControls
 import hu.ha8mz.usbspectrometer.ui.components.SpectrumChart
 import hu.ha8mz.usbspectrometer.ui.components.sampleSpectrum
 import hu.ha8mz.usbspectrometer.ui.theme.Amber
+import hu.ha8mz.usbspectrometer.ui.theme.ErrorRed
 import hu.ha8mz.usbspectrometer.ui.theme.NumericTextStyle
 import hu.ha8mz.usbspectrometer.ui.theme.SpectrometerTheme
 import hu.ha8mz.usbspectrometer.ui.theme.SuccessGreen
@@ -65,6 +73,8 @@ import hu.ha8mz.usbspectrometer.usb.CameraState
 import hu.ha8mz.usbspectrometer.usb.ExposureRange
 import hu.ha8mz.usbspectrometer.usb.FrameFormat
 import hu.ha8mz.usbspectrometer.usb.StreamInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** Callbacks from the screen to the view model. */
 private class ScreenActions(
@@ -75,6 +85,12 @@ private class ScreenActions(
     val onPreviewTexture: (SurfaceTexture?) -> Unit = {},
     val onCameraSettingsChange: ((CameraSettings) -> CameraSettings) -> Unit = {},
     val onRequestCameraPermission: () -> Unit = {},
+    val onRoiChange: (Roi) -> Unit = {},
+    val onFlipChange: (Boolean) -> Unit = {},
+    val onLocateBand: () -> Unit = {},
+    val onResetRoi: () -> Unit = {},
+    val onProcessingChange: ((ProcessingSettings) -> ProcessingSettings) -> Unit = {},
+    val onResetHistory: () -> Unit = {},
 )
 
 @Composable
@@ -110,6 +126,7 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
 
     SpectrometerScreenContent(
         state = state,
+        spectrum = viewModel.spectrum,
         actions = ScreenActions(
             onTabSelected = viewModel::selectTab,
             onRetry = viewModel::retryConnection,
@@ -124,13 +141,23 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
                     permissionLauncher.launch(Manifest.permission.CAMERA)
                 }
             },
+            onRoiChange = viewModel::updateRoi,
+            onFlipChange = viewModel::setFlip,
+            onLocateBand = viewModel::locateBand,
+            onResetRoi = viewModel::resetRoi,
+            onProcessingChange = viewModel::updateProcessing,
+            onResetHistory = viewModel::resetHistory,
         ),
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SpectrometerScreenContent(state: SpectrometerUiState, actions: ScreenActions) {
+private fun SpectrometerScreenContent(
+    state: SpectrometerUiState,
+    spectrum: StateFlow<SpectrumFrame?>,
+    actions: ScreenActions,
+) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -145,7 +172,7 @@ private fun SpectrometerScreenContent(state: SpectrometerUiState, actions: Scree
                     IconButton(onClick = actions.onCalibrate, enabled = state.isStreaming) {
                         Icon(painterResource(R.drawable.ic_calibrate), stringResource(R.string.action_calibrate))
                     }
-                    IconButton(onClick = actions.onSave, enabled = state.spectrum != null) {
+                    IconButton(onClick = actions.onSave, enabled = state.isStreaming) {
                         Icon(painterResource(R.drawable.ic_save), stringResource(R.string.action_save))
                     }
                 },
@@ -162,19 +189,20 @@ private fun SpectrometerScreenContent(state: SpectrometerUiState, actions: Scree
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
         ) {
             if (maxWidth > maxHeight) {
-                LandscapeLayout(state, actions)
+                LandscapeLayout(state, spectrum, actions)
             } else {
-                PortraitLayout(state, actions)
+                PortraitLayout(state, spectrum, actions)
             }
         }
     }
 }
 
 @Composable
-private fun LandscapeLayout(state: SpectrometerUiState, actions: ScreenActions) {
+private fun LandscapeLayout(state: SpectrometerUiState, spectrum: StateFlow<SpectrumFrame?>, actions: ScreenActions) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SpectrumCard(
-            state = state,
+            spectrumFlow = spectrum,
+            processing = state.processing,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
@@ -198,11 +226,12 @@ private fun LandscapeLayout(state: SpectrometerUiState, actions: ScreenActions) 
 }
 
 @Composable
-private fun PortraitLayout(state: SpectrometerUiState, actions: ScreenActions) {
+private fun PortraitLayout(state: SpectrometerUiState, spectrum: StateFlow<SpectrumFrame?>, actions: ScreenActions) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Preview(state, actions)
         SpectrumCard(
-            state = state,
+            spectrumFlow = spectrum,
+            processing = state.processing,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -225,6 +254,8 @@ private fun Preview(state: SpectrometerUiState, actions: ScreenActions) {
         onRequestCameraPermission = actions.onRequestCameraPermission,
         flipHorizontal = state.flipHorizontal,
         frameRate = state.frameRate,
+        roi = state.roi,
+        onRoiChange = actions.onRoiChange,
         onPreviewTexture = actions.onPreviewTexture,
         onRetry = actions.onRetry,
     )
@@ -238,22 +269,45 @@ private fun Controls(state: SpectrometerUiState, actions: ScreenActions, modifie
         modifier = modifier,
     ) { tab ->
         val camera = state.camera
-        when {
-            camera !is CameraState.Streaming ->
-                ControlPlaceholder(stringResource(R.string.controls_placeholder))
-            tab == ControlTab.Camera -> CameraControls(
+        if (camera !is CameraState.Streaming) {
+            ControlPlaceholder(stringResource(R.string.controls_placeholder))
+            return@ControlPanel
+        }
+        when (tab) {
+            ControlTab.Roi -> RoiControls(
+                roi = state.roi,
+                imageWidth = camera.info.width,
+                imageHeight = camera.info.height,
+                flipHorizontal = state.flipHorizontal,
+                onRoiChange = actions.onRoiChange,
+                onFlipChange = actions.onFlipChange,
+                onLocateBand = actions.onLocateBand,
+                onReset = actions.onResetRoi,
+            )
+            ControlTab.Camera -> CameraControls(
                 stream = camera.info,
                 settings = state.cameraSettings,
                 peakLevel = state.peakLevel,
                 onSettingsChange = actions.onCameraSettingsChange,
             )
-            else -> ControlPlaceholder(stringResource(R.string.controls_coming_soon))
+            ControlTab.Processing -> ProcessingControls(
+                settings = state.processing,
+                onSettingsChange = actions.onProcessingChange,
+                onResetHistory = actions.onResetHistory,
+            )
         }
     }
 }
 
 @Composable
-private fun SpectrumCard(state: SpectrometerUiState, modifier: Modifier = Modifier) {
+private fun SpectrumCard(
+    spectrumFlow: StateFlow<SpectrumFrame?>,
+    processing: ProcessingSettings,
+    modifier: Modifier = Modifier,
+) {
+    // Collected here so that per-frame updates only recompose this card.
+    val frame by spectrumFlow.collectAsStateWithLifecycle()
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
@@ -261,12 +315,26 @@ private fun SpectrumCard(state: SpectrometerUiState, modifier: Modifier = Modifi
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     stringResource(R.string.spectrum_title),
                     style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
                 )
+                frame?.peaks?.firstOrNull()?.let { top ->
+                    Text(
+                        stringResource(R.string.spectrum_max_px, top.position),
+                        style = NumericTextStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (frame?.saturated == true) {
+                    Text(
+                        stringResource(R.string.camera_saturated),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ErrorRed,
+                    )
+                }
                 Text(
                     stringResource(R.string.spectrum_uncalibrated),
                     style = MaterialTheme.typography.labelSmall,
@@ -274,16 +342,27 @@ private fun SpectrumCard(state: SpectrometerUiState, modifier: Modifier = Modifi
                 )
             }
             Spacer(Modifier.height(6.dp))
+
+            val current = frame
+            val yMax = when {
+                current == null -> 255f
+                processing.autoScale -> (current.values.max() * 1.1f).coerceAtLeast(1f)
+                else -> 255f
+            }
             SpectrumChart(
-                spectrum = state.spectrum,
-                minNm = state.displayMinNm,
-                maxNm = state.displayMaxNm,
+                values = current?.values,
+                xStart = current?.firstPixel?.toFloat() ?: 0f,
+                xEnd = current?.lastPixel?.toFloat() ?: 1920f,
+                yMax = yMax,
+                peaks = current?.peaks.orEmpty().map { it.toMarker() },
                 emptyHint = stringResource(R.string.spectrum_empty_hint),
                 modifier = Modifier.weight(1f),
             )
         }
     }
 }
+
+private fun Peak.toMarker() = PeakMarker(position.toFloat(), value, position.toString())
 
 @Composable
 private fun DeviceStatus(camera: CameraState, permission: CameraPermission) {
@@ -318,7 +397,12 @@ private fun StatusDot(color: Color) {
     )
 }
 
-private val previewStream = StreamInfo("USB-ZH", 1920, 1080, FrameFormat.MJPEG, ExposureRange(1, 5000, 156))
+private val previewStream = StreamInfo("USB-ZH", 1920, 1080, FrameFormat.MJPEG, ExposureRange(1, 5000, 157))
+
+private fun previewFrame(): SpectrumFrame {
+    val values = sampleSpectrum(350f, 800f, points = 960).map { it * 230f }.toFloatArray()
+    return SpectrumFrame(values, 192, listOf(Peak(192 + 700, values[700])), saturated = false)
+}
 
 @Preview(widthDp = 891, heightDp = 411)
 @Composable
@@ -328,10 +412,10 @@ private fun LandscapePreview() {
             state = SpectrometerUiState(
                 camera = CameraState.Streaming(previewStream),
                 cameraPermission = CameraPermission.Granted,
-                spectrum = sampleSpectrum(350f, 800f),
                 peakLevel = 0.82f,
-                frameRate = 30f,
+                frameRate = 20f,
             ),
+            spectrum = MutableStateFlow(previewFrame()),
             actions = ScreenActions(),
         )
     }
@@ -341,6 +425,10 @@ private fun LandscapePreview() {
 @Composable
 private fun PortraitPreview() {
     SpectrometerTheme {
-        SpectrometerScreenContent(state = SpectrometerUiState(camera = CameraState.NoDevice), actions = ScreenActions())
+        SpectrometerScreenContent(
+            state = SpectrometerUiState(camera = CameraState.NoDevice),
+            spectrum = MutableStateFlow(null),
+            actions = ScreenActions(),
+        )
     }
 }

@@ -26,7 +26,6 @@
     <string name="preview_permission_subtitle">Engedélyezd a spektrométer elérését a felugró ablakban.</string>
     <string name="preview_permission_denied_title">USB hozzáférés megtagadva</string>
     <string name="preview_permission_denied_subtitle">USB engedély nélkül az app nem tudja olvasni a spektrométert.</string>
-    <string name="controls_coming_soon">Egy későbbi lépésben érkezik.</string>
 
     <string name="camera_peak_level">Csúcsszint</string>
     <string name="camera_saturated">TÚLVEZÉRELT</string>
@@ -40,4 +39,20 @@
     <string name="preview_camera_permission_subtitle">Az Android csak kamera engedéllyel rendelkező appnak ad hozzáférést USB kamerához (így a spektrométerhez is).</string>
     <string name="action_grant">Engedélyezés</string>
     <string name="action_open_settings">Beállítások megnyitása</string>
+
+    <string name="roi_locate">Spektrum keresése</string>
+    <string name="roi_reset">Alaphelyzet</string>
+    <string name="roi_drag_hint">A képen a keretet húzva mozgathatod, a széleit húzva átméretezheted.</string>
+    <string name="roi_flip">Kép tükrözése</string>
+    <string name="roi_start_x">Kezdő X</string>
+    <string name="roi_end_x">Záró X</string>
+    <string name="roi_center_y">Közép Y</string>
+    <string name="roi_height">Magasság</string>
+
+    <string name="processing_rising_speed">Emelkedési sebesség</string>
+    <string name="processing_falling_speed">Esési sebesség</string>
+    <string name="processing_filter">Szűrő</string>
+    <string name="processing_auto_scale">Automatikus skála</string>
+    <string name="processing_show_peaks">Csúcsok jelölése</string>
+    <string name="processing_reset">Átlagolás nullázása</string>
 </resources>

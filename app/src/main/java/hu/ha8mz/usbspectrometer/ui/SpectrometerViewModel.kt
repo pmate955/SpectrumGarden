@@ -1,12 +1,15 @@
 package hu.ha8mz.usbspectrometer.ui
 
 import android.app.Application
-import android.content.Context
 import android.graphics.SurfaceTexture
-import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import hu.ha8mz.usbspectrometer.data.SettingsStore
 import hu.ha8mz.usbspectrometer.spectrum.FrameStats
+import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
+import hu.ha8mz.usbspectrometer.spectrum.Roi
+import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
+import hu.ha8mz.usbspectrometer.spectrum.SpectrumProcessor
 import hu.ha8mz.usbspectrometer.usb.CameraSettings
 import hu.ha8mz.usbspectrometer.usb.CameraState
 import hu.ha8mz.usbspectrometer.usb.FrameListener
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ControlTab { Roi, Camera, Processing }
 
@@ -33,30 +37,56 @@ data class SpectrometerUiState(
     val peakLevel: Float = 0f,
     /** Mirror the image horizontally (the spectrometer delivers short wavelengths on the right). */
     val flipHorizontal: Boolean = true,
-    /** Latest processed spectrum (one value per wavelength sample, 0..1), or null if none yet. */
-    val spectrum: FloatArray? = null,
-    /** Wavelength shown at the left / right edge of the chart. */
-    val displayMinNm: Float = 350f,
-    val displayMaxNm: Float = 800f,
-    val selectedTab: ControlTab = ControlTab.Camera,
+    val roi: Roi = Roi(),
+    val processing: ProcessingSettings = ProcessingSettings(),
+    val selectedTab: ControlTab = ControlTab.Roi,
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
 }
 
 class SpectrometerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val prefs = application.getSharedPreferences("camera_settings", Context.MODE_PRIVATE)
+    private val store = SettingsStore(application)
     private val camera = UvcCameraController(application)
     private val frameStats = FrameStats()
+    private val processor = SpectrumProcessor()
+    private val locateRequested = AtomicBoolean(false)
 
-    private val _uiState = MutableStateFlow(SpectrometerUiState(cameraSettings = loadSettings()))
+    private val _uiState = MutableStateFlow(
+        SpectrometerUiState(
+            cameraSettings = store.loadCamera(),
+            flipHorizontal = store.loadFlip(),
+            roi = store.loadRoi(),
+            processing = store.loadProcessing(),
+        ),
+    )
     val uiState: StateFlow<SpectrometerUiState> = _uiState.asStateFlow()
 
+    /** Latest spectrum; kept separate from [uiState] because it changes with every frame. */
+    private val _spectrum = MutableStateFlow<SpectrumFrame?>(null)
+    val spectrum: StateFlow<SpectrumFrame?> = _spectrum.asStateFlow()
+
+    private var visible = false
+
     init {
-        camera.frameListener = FrameListener(frameStats::onFrame)
+        _uiState.value.let {
+            processor.roi = it.roi
+            processor.flipHorizontal = it.flipHorizontal
+            processor.settings = it.processing
+        }
+        camera.frameListener = FrameListener { luma, width, height ->
+            frameStats.onFrame(luma, width, height)
+            if (locateRequested.getAndSet(false)) {
+                processor.locateBand(luma, width, height)?.let(::updateRoi)
+            }
+            _spectrum.value = processor.process(luma, width, height)
+        }
         viewModelScope.launch {
             camera.state.collect { state ->
-                if (state !is CameraState.Streaming) frameStats.reset()
+                if (state !is CameraState.Streaming) {
+                    frameStats.reset()
+                    _spectrum.value = null
+                }
                 _uiState.update { it.copy(camera = state) }
             }
         }
@@ -70,8 +100,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             }
         }
     }
-
-    private var visible = false
 
     fun onStart() {
         visible = true
@@ -104,33 +132,47 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         val newSettings = transform(_uiState.value.cameraSettings)
         _uiState.update { it.copy(cameraSettings = newSettings) }
         camera.applySettings(newSettings)
-        saveSettings(newSettings)
+        store.saveCamera(newSettings)
     }
+
+    /** Thread-safe: also called from the camera thread after an automatic band search. */
+    fun updateRoi(roi: Roi) {
+        val normalized = roi.normalized()
+        processor.roi = normalized
+        _uiState.update { it.copy(roi = normalized) }
+        store.saveRoi(normalized)
+    }
+
+    fun resetRoi() = updateRoi(Roi())
+
+    /** Finds the spectrum band in the next frame and moves the ROI onto it. */
+    fun locateBand() = locateRequested.set(true)
+
+    fun setFlip(flip: Boolean) {
+        val state = _uiState.value
+        // Keep the ROI on the same image region: mirror it along with the image.
+        val mirrored = state.roi.copy(startX = 1f - state.roi.endX, endX = 1f - state.roi.startX)
+        processor.flipHorizontal = flip
+        _uiState.update { it.copy(flipHorizontal = flip) }
+        store.saveFlip(flip)
+        updateRoi(mirrored)
+    }
+
+    fun updateProcessing(transform: (ProcessingSettings) -> ProcessingSettings) {
+        val newSettings = transform(_uiState.value.processing)
+        processor.settings = newSettings
+        _uiState.update { it.copy(processing = newSettings) }
+        store.saveProcessing(newSettings)
+    }
+
+    fun resetHistory() = processor.resetHistory()
 
     override fun onCleared() {
         camera.frameListener = null
         camera.release()
     }
 
-    private fun loadSettings(): CameraSettings {
-        val defaults = CameraSettings()
-        return CameraSettings(
-            autoExposure = prefs.getBoolean(KEY_AUTO_EXPOSURE, defaults.autoExposure),
-            exposure = prefs.getInt(KEY_EXPOSURE, defaults.exposure),
-            autoWhiteBalance = prefs.getBoolean(KEY_AWB, defaults.autoWhiteBalance),
-        )
-    }
-
-    private fun saveSettings(settings: CameraSettings) = prefs.edit {
-        putBoolean(KEY_AUTO_EXPOSURE, settings.autoExposure)
-        putInt(KEY_EXPOSURE, settings.exposure)
-        putBoolean(KEY_AWB, settings.autoWhiteBalance)
-    }
-
     private companion object {
         const val STATS_INTERVAL_MS = 500L
-        const val KEY_AUTO_EXPOSURE = "auto_exposure"
-        const val KEY_EXPOSURE = "exposure"
-        const val KEY_AWB = "auto_white_balance"
     }
 }
