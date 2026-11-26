@@ -28,6 +28,7 @@ fun ControlPanel(
     selectedTab: ControlTab,
     onTabSelected: (ControlTab) -> Unit,
     modifier: Modifier = Modifier,
+    content: @Composable (ControlTab) -> Unit,
 ) {
     Surface(
         modifier = modifier,
@@ -48,20 +49,28 @@ fun ControlPanel(
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.controls_placeholder),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+            Box(Modifier.fillMaxSize()) {
+                content(selectedTab)
             }
         }
+    }
+}
+
+/** Centered hint shown in a tab that has nothing to control yet. */
+@Composable
+fun ControlPlaceholder(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

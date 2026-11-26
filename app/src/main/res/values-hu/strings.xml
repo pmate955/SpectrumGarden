@@ -18,4 +18,27 @@
     <string name="tab_camera">Kamera</string>
     <string name="tab_processing">Feldolgozás</string>
     <string name="controls_placeholder">A beállítások a spektrométer csatlakoztatása után érhetők el.</string>
+
+    <string name="status_waiting_permission">USB engedélyre vár…</string>
+    <string name="status_permission_denied">Nincs USB engedély</string>
+    <string name="action_retry">Újra</string>
+    <string name="preview_permission_title">USB hozzáférés szükséges</string>
+    <string name="preview_permission_subtitle">Engedélyezd a spektrométer elérését a felugró ablakban.</string>
+    <string name="preview_permission_denied_title">USB hozzáférés megtagadva</string>
+    <string name="preview_permission_denied_subtitle">USB engedély nélkül az app nem tudja olvasni a spektrométert.</string>
+    <string name="controls_coming_soon">Egy későbbi lépésben érkezik.</string>
+
+    <string name="camera_peak_level">Csúcsszint</string>
+    <string name="camera_saturated">TÚLVEZÉRELT</string>
+    <string name="camera_auto_exposure">Automatikus expozíció</string>
+    <string name="camera_exposure">Expozíció</string>
+    <string name="camera_exposure_unsupported">A kamera nem adja meg az expozíciós tartományt.</string>
+    <string name="camera_gain">Erősítés</string>
+    <string name="camera_auto_white_balance">Automatikus fehéregyensúly</string>
+
+    <string name="status_camera_permission">Kamera engedély szükséges</string>
+    <string name="preview_camera_permission_title">Kamera engedély szükséges</string>
+    <string name="preview_camera_permission_subtitle">Az Android csak kamera engedéllyel rendelkező appnak ad hozzáférést USB kamerához (így a spektrométerhez is).</string>
+    <string name="action_grant">Engedélyezés</string>
+    <string name="action_open_settings">Beállítások megnyitása</string>
 </resources>

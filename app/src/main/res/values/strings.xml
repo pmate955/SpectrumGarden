@@ -21,4 +21,27 @@
     <string name="tab_camera">Camera</string>
     <string name="tab_processing">Processing</string>
     <string name="controls_placeholder">Settings become available once the spectrometer is connected.</string>
+
+    <string name="status_waiting_permission">Waiting for USB permission…</string>
+    <string name="status_permission_denied">USB permission denied</string>
+    <string name="action_retry">Retry</string>
+    <string name="preview_permission_title">USB access needed</string>
+    <string name="preview_permission_subtitle">Allow access to the spectrometer in the system dialog.</string>
+    <string name="preview_permission_denied_title">USB access denied</string>
+    <string name="preview_permission_denied_subtitle">The app cannot read the spectrometer without USB permission.</string>
+    <string name="controls_coming_soon">Coming in a later step.</string>
+
+    <string name="camera_peak_level">Peak level</string>
+    <string name="camera_saturated">SATURATED</string>
+    <string name="camera_auto_exposure">Auto exposure</string>
+    <string name="camera_exposure">Exposure</string>
+    <string name="camera_exposure_unsupported">This camera does not report an exposure range.</string>
+    <string name="camera_gain">Gain</string>
+    <string name="camera_auto_white_balance">Auto white balance</string>
+
+    <string name="status_camera_permission">Camera permission needed</string>
+    <string name="preview_camera_permission_title">Camera permission needed</string>
+    <string name="preview_camera_permission_subtitle">Android only gives access to USB cameras (like the spectrometer) to apps with the camera permission.</string>
+    <string name="action_grant">Allow</string>
+    <string name="action_open_settings">Open settings</string>
 </resources>

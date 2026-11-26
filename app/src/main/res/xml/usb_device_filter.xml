@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Little Garden Spectrometer ("USB-ZH", Sonix chip): VID 0x0C68, PID 0x6464 -->
+    <usb-device vendor-id="3176" product-id="25700" />
+</resources>
