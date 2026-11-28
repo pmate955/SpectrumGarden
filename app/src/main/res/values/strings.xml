@@ -87,6 +87,8 @@
     <string name="export_axis_nm">Wavelength (nm)</string>
     <string name="export_axis_px">Pixel</string>
     <string name="export_peaks">Peaks: %1$s</string>
+    <!-- Content description: clears all user markers; %1$d = number of markers -->
+    <string name="markers_clear">Remove all %1$d markers</string>
 
     <string name="tab_reference">Reference</string>
     <string name="tab_calibration">Calibration</string>

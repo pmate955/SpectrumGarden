@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,7 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,7 +66,9 @@ import hu.ha8mz.usbspectrometer.spectrum.ProcessingSettings
 import hu.ha8mz.usbspectrometer.spectrum.Roi
 import hu.ha8mz.usbspectrometer.spectrum.SpectrumFrame
 import hu.ha8mz.usbspectrometer.spectrum.displayToRaw
+import hu.ha8mz.usbspectrometer.export.interpolate
 import hu.ha8mz.usbspectrometer.spectrum.fitLinear
+import hu.ha8mz.usbspectrometer.spectrum.formatValue
 import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
 import hu.ha8mz.usbspectrometer.spectrum.yScaleFor
 import hu.ha8mz.usbspectrometer.ui.components.CalibrationTab
@@ -74,6 +82,9 @@ import hu.ha8mz.usbspectrometer.ui.components.ProcessingControls
 import hu.ha8mz.usbspectrometer.ui.components.ReferenceControls
 import hu.ha8mz.usbspectrometer.ui.components.RoiControls
 import hu.ha8mz.usbspectrometer.ui.components.SpectrumChart
+import hu.ha8mz.usbspectrometer.ui.components.MarkerColor
+import hu.ha8mz.usbspectrometer.ui.components.MarkerDragCallbacks
+import hu.ha8mz.usbspectrometer.ui.components.UserMarker
 import hu.ha8mz.usbspectrometer.ui.components.rememberChartZoom
 import hu.ha8mz.usbspectrometer.ui.components.sampleSpectrum
 import hu.ha8mz.usbspectrometer.ui.theme.Amber
@@ -113,6 +124,10 @@ private class ScreenActions(
     val onDisplayModeChange: (DisplayMode) -> Unit = {},
     val onShowReferenceCurveChange: (Boolean) -> Unit = {},
     val onChartTap: (Float, Float) -> Unit = { _, _ -> },
+    val onMarkerDragStart: (Float, Float) -> Boolean = { _, _ -> false },
+    val onMarkerDragMove: (Float, Boolean) -> Unit = { _, _ -> },
+    val onMarkerDragEnd: () -> Unit = {},
+    val onClearMarkers: () -> Unit = {},
     val onStartCalibration: () -> Unit = {},
     val onAssignWavelength: (Float) -> Unit = {},
     val onRemoveCalibrationPoint: (CalibrationPoint) -> Unit = {},
@@ -217,6 +232,10 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onDisplayModeChange = viewModel::setDisplayMode,
             onShowReferenceCurveChange = viewModel::setShowReferenceCurve,
             onChartTap = viewModel::selectCalibrationPosition,
+            onMarkerDragStart = viewModel::startMarkerDrag,
+            onMarkerDragMove = viewModel::moveMarker,
+            onMarkerDragEnd = viewModel::endMarkerDrag,
+            onClearMarkers = viewModel::clearMarkers,
             onStartCalibration = viewModel::startCalibration,
             onAssignWavelength = viewModel::assignCalibrationWavelength,
             onRemoveCalibrationPoint = viewModel::removeCalibrationPoint,
@@ -417,26 +436,52 @@ private fun SpectrumCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.spectrum_title), style = MaterialTheme.typography.titleSmall)
-                val current = frame
-                current?.peaks?.firstOrNull()?.let { top ->
-                    val label = if (current.mode == DisplayMode.Transmission) R.string.spectrum_min else R.string.spectrum_max
-                    Text(
-                        stringResource(label, axis.label(top.exactPosition)),
-                        style = NumericTextStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Texts take what the buttons leave: the max label shrinks first, the buttons never.
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(stringResource(R.string.spectrum_title), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    val current = frame
+                    val top = current?.peaks?.firstOrNull()
+                    if (top != null) {
+                        val label = if (current.mode == DisplayMode.Transmission) R.string.spectrum_min else R.string.spectrum_max
+                        Text(
+                            stringResource(label, axis.label(top.exactPosition)),
+                            style = NumericTextStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    StatusBadges(frame, state, axis.calibrated)
                 }
-                Spacer(Modifier.weight(1f))
-                StatusBadges(frame, state, axis.calibrated)
-                if (zoom.isZoomed) {
-                    TextButton(onClick = zoom::reset, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(stringResource(R.string.chart_zoom_reset), style = MaterialTheme.typography.labelMedium)
+                if (state.markers.isNotEmpty()) {
+                    val clearDescription = stringResource(R.string.markers_clear, state.markers.size)
+                    IconButton(onClick = actions.onClearMarkers, modifier = Modifier.size(40.dp)) {
+                        Text(
+                            "✕${state.markers.size}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MarkerColor,
+                            maxLines = 1,
+                            modifier = Modifier.semantics { contentDescription = clearDescription },
+                        )
                     }
                 }
-                IconButton(onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
+                if (zoom.isZoomed) {
+                    IconButton(onClick = zoom::reset, modifier = Modifier.size(40.dp)) {
+                        Icon(painterResource(R.drawable.ic_zoom_reset), stringResource(R.string.chart_zoom_reset))
+                    }
+                }
+                IconButton(
+                    modifier = Modifier.size(40.dp),onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
                     if (state.isExporting) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
@@ -458,6 +503,23 @@ private fun SpectrumCard(
                     }
                 }
             }
+            val userMarkers = if (current != null && state.imageWidth > 0) {
+                state.markers.mapIndexed { i, raw ->
+                    val pixel = displayToRaw(raw, state.flipHorizontal, state.imageWidth)
+                    val value = interpolate(current.values, pixel - current.firstPixel)
+                    val active = i == state.draggedMarker
+                    UserMarker(
+                        x = axis.x(pixel),
+                        value = value,
+                        label = axis.preciseLabel(pixel) + " · " + formatValue(current.mode, value),
+                        active = active,
+                        removing = active && state.draggedMarkerRemoving,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            val haptics = LocalHapticFeedback.current
             SpectrumChart(
                 values = current?.values,
                 xStart = current?.let { axis.x(it.firstPixel.toFloat()) } ?: 0f,
@@ -468,11 +530,21 @@ private fun SpectrumCard(
                     PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
                 },
                 lineMarkers = lineMarkers,
+                userMarkers = userMarkers,
                 reference = current?.reference?.takeIf { current.mode == DisplayMode.Intensity && state.showReferenceCurve },
                 clipped = current?.clipped,
                 zoom = zoom,
                 emptyHint = stringResource(R.string.spectrum_empty_hint),
                 onTap = if (session != null) actions.onChartTap else null,
+                markerDrag = MarkerDragCallbacks(
+                    onStart = { x, tolerance ->
+                        if (actions.onMarkerDragStart(axis.displayPixel(x), tolerance / axis.unitsPerPixel)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                    onMove = { x, outside -> actions.onMarkerDragMove(axis.displayPixel(x), outside) },
+                    onEnd = actions.onMarkerDragEnd,
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp),
@@ -512,11 +584,22 @@ private fun Badge(text: String, color: androidx.compose.ui.graphics.Color) {
     )
 }
 
-/** Maps displayed pixel columns to chart x values: nm when calibrated, pixels otherwise. */
+/**
+ * Maps displayed pixel columns to chart x values: nm when calibrated, pixels otherwise.
+ * The mapping is linear, so it is inverted from two points.
+ */
 private class ChartAxis(val calibrated: Boolean, private val toX: (Float) -> Float) {
+    private val origin = toX(0f)
+
+    /** Axis units per display pixel (positive for a valid axis). */
+    val unitsPerPixel: Float = (toX(1f) - origin).takeIf { it != 0f } ?: 1f
+
     fun x(displayPixel: Float): Float = toX(displayPixel)
+    fun displayPixel(x: Float): Float = (x - origin) / unitsPerPixel
     fun shortLabel(displayPixel: Float): String = "%.0f".format(toX(displayPixel))
-    fun label(displayPixel: Float): String = shortLabel(displayPixel) + if (calibrated) " nm" else " px"
+    fun label(displayPixel: Float): String = shortLabel(displayPixel) + unit
+    fun preciseLabel(displayPixel: Float): String = (if (calibrated) "%.1f" else "%.0f").format(toX(displayPixel)) + unit
+    private val unit get() = if (calibrated) " nm" else " px"
 }
 
 private fun chartAxis(state: SpectrometerUiState): ChartAxis {

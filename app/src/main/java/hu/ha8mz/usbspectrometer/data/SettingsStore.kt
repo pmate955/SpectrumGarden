@@ -119,6 +119,14 @@ class SettingsStore(context: Context) {
         )
     }.getOrNull()
 
+    /** User markers as raw camera columns, "c0;c1;...". */
+    fun loadMarkers(): List<Float> =
+        prefs.getString("markers", null)?.split(';')?.mapNotNull { it.toFloatOrNull() }.orEmpty()
+
+    fun saveMarkers(markers: List<Float>) = prefs.edit {
+        if (markers.isEmpty()) remove("markers") else putString("markers", markers.joinToString(";"))
+    }
+
     /** Stored as "rawPixel:nm;rawPixel:nm;..." plus the image width. */
     fun loadCalibration(): Calibration? {
         val encoded = prefs.getString("calibration_points", null) ?: return null

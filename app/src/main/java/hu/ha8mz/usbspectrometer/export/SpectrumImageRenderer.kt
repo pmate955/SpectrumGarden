@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.toArgb
 import hu.ha8mz.usbspectrometer.R
 import hu.ha8mz.usbspectrometer.spectrum.DisplayMode
 import hu.ha8mz.usbspectrometer.spectrum.formatTick
+import hu.ha8mz.usbspectrometer.spectrum.formatValue
+import hu.ha8mz.usbspectrometer.ui.components.MarkerColor
 import hu.ha8mz.usbspectrometer.spectrum.isMultipleOf
 import hu.ha8mz.usbspectrometer.spectrum.niceStep
 import hu.ha8mz.usbspectrometer.spectrum.wavelengthToColor
@@ -46,7 +48,9 @@ class SpectrumImageRenderer(private val context: Context) {
         if (reference != null && s.frame.mode == DisplayMode.Intensity) {
             drawCurve(canvas, plot, reference, ::yOf, fillWith = null, stroke = referencePaint)
         }
-        drawPeaks(canvas, plot, s, ::xOf, ::yOf)
+        val markerLabels = layoutMarkerLabels(plot, s, ::xOf)
+        drawPeaks(canvas, plot, s, ::xOf, ::yOf, avoid = markerLabels.map { it.second })
+        drawMarkers(canvas, plot, s, ::xOf, ::yOf, markerLabels)
         drawFooter(canvas, plot, s)
         return bitmap
     }
@@ -186,6 +190,7 @@ class SpectrumImageRenderer(private val context: Context) {
         s: ExportSnapshot,
         xOf: (Float) -> Float,
         yOf: (Float) -> Float,
+        avoid: List<RectF>,
     ) {
         val placed = ArrayList<RectF>()
         for ((peak, axis) in s.peakAxisValues()) {
@@ -199,10 +204,61 @@ class SpectrumImageRenderer(private val context: Context) {
             val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
             val top = (y - h - 8f).coerceAtLeast(plot.top)
             val rect = RectF(left, top, left + w, top + h)
-            if (placed.any { RectF.intersects(it, rect) }) continue
+            // Move below marker labels in the way.
+            while (true) {
+                val blocker = avoid.firstOrNull { RectF.intersects(it, rect) } ?: break
+                rect.offsetTo(left, blocker.bottom + 4f)
+            }
+            if (rect.bottom > plot.bottom || placed.any { RectF.intersects(it, rect) }) continue
             placed.add(rect)
             canvas.drawRoundRect(rect, 8f, 8f, labelBackgroundPaint)
-            canvas.drawText(label, left + 8f, top + 30f, peakTextPaint)
+            canvas.drawText(label, rect.left + 8f, rect.top + 30f, peakTextPaint)
+        }
+    }
+
+    private fun markerLabel(s: ExportSnapshot, pixel: Float): String {
+        val unit = if (s.isCalibrated) " nm" else " px"
+        val position = (if (s.isCalibrated) "%.1f" else "%.0f").format(s.axisValue(pixel))
+        return position + unit + " · " + formatValue(s.frame.mode, s.valueAt(pixel))
+    }
+
+    /** Label boxes of the user markers along the top of the plot, stacked where they would overlap. */
+    private fun layoutMarkerLabels(plot: RectF, s: ExportSnapshot, xOf: (Float) -> Float): List<Pair<Float, RectF>> {
+        val placed = ArrayList<Pair<Float, RectF>>()
+        val h = 40f
+        for (pixel in s.markers) {
+            val x = xOf(s.axisValue(pixel))
+            val w = markerTextPaint.measureText(markerLabel(s, pixel)) + 16f
+            val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+            val rect = RectF(left, plot.top + 4f, left + w, plot.top + 4f + h)
+            while (placed.any { RectF.intersects(it.second, rect) } && rect.bottom + h < plot.bottom) rect.offset(0f, h + 6f)
+            placed.add(pixel to rect)
+        }
+        return placed
+    }
+
+    /** User markers: line, dot on the curve and "position · value" label. */
+    private fun drawMarkers(
+        canvas: Canvas,
+        plot: RectF,
+        s: ExportSnapshot,
+        xOf: (Float) -> Float,
+        yOf: (Float) -> Float,
+        labels: List<Pair<Float, RectF>>,
+    ) {
+        for ((pixel, _) in labels) {
+            val x = xOf(s.axisValue(pixel))
+            canvas.drawLine(x, plot.top, x, plot.bottom, markerLinePaint)
+            val value = s.valueAt(pixel)
+            if (!value.isNaN()) {
+                canvas.drawCircle(x, yOf(value), 10f, labelBackgroundPaint)
+                canvas.drawCircle(x, yOf(value), 7f, markerDotPaint)
+            }
+        }
+        for ((pixel, rect) in labels) {
+            canvas.drawRoundRect(rect, 8f, 8f, labelBackgroundPaint)
+            canvas.drawRoundRect(rect, 8f, 8f, markerFramePaint)
+            canvas.drawText(markerLabel(s, pixel), rect.left + 8f, rect.top + 30f, markerTextPaint)
         }
     }
 
@@ -234,6 +290,7 @@ class SpectrumImageRenderer(private val context: Context) {
         val NEUTRAL_BOTTOM = Color.argb(30, 143, 163, 191)
         val AMBER = Color.parseColor("#FFA726")
         val CYAN = Color.parseColor("#4DD0E1")
+        val MARKER = MarkerColor.toArgb()
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E6EDF3"); textSize = 48f; typeface = Typeface.DEFAULT_BOLD
@@ -256,6 +313,14 @@ class SpectrumImageRenderer(private val context: Context) {
         }
         val peakTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = AMBER; textSize = 28f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val markerLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MARKER; alpha = 220; strokeWidth = 3f }
+        val markerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MARKER }
+        val markerFramePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MARKER; alpha = 150; style = Paint.Style.STROKE; strokeWidth = 2f
+        }
+        val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MARKER; textSize = 28f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
         val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 13, 17, 23) }
         val clippedBandPaint = Paint().apply { color = Color.argb(46, 255, 82, 82) }

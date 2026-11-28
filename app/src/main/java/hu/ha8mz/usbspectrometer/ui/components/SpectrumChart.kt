@@ -1,6 +1,7 @@
 package hu.ha8mz.usbspectrometer.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -56,6 +58,31 @@ class PeakMarker(val x: Float, val value: Float, val label: String)
 
 /** A full-height vertical marker (calibration point or selection); [x] is in axis units. */
 class LineMarker(val x: Float, val label: String?, val color: Color, val dashed: Boolean = false)
+
+/**
+ * A marker placed by the user: a vertical line with a dot where it crosses the spectrum and a
+ * label at the top. [x] is in axis units; [value] is the spectrum value there (NaN: no dot).
+ */
+class UserMarker(
+    val x: Float,
+    val value: Float,
+    val label: String,
+    /** Being dragged: drawn emphasized. */
+    val active: Boolean = false,
+    /** Dragged off the chart: will be removed on release, drawn faded. */
+    val removing: Boolean = false,
+)
+
+/**
+ * Long press, then drag: [onStart] gets the pressed x and a touch tolerance (axis units),
+ * [onMove] the x under the finger (clamped to the visible range) and whether the finger left the
+ * chart, [onEnd] is called when the finger is lifted.
+ */
+class MarkerDragCallbacks(
+    val onStart: (x: Float, tolerance: Float) -> Unit,
+    val onMove: (x: Float, outside: Boolean) -> Unit,
+    val onEnd: () -> Unit,
+)
 
 /**
  * Horizontal zoom of a chart, as the visible fraction [start]..[end] of the full x range, so it
@@ -107,6 +134,7 @@ fun rememberChartZoom(vararg keys: Any?): ChartZoom = remember(*keys) { ChartZoo
  * @param clipped per sample: true where the sensor clipped; shown as red bands
  * @param zoom zoom state; null disables zooming
  * @param onTap called with the tapped x (axis units) and a touch tolerance (axis units)
+ * @param markerDrag long press + drag handling for user markers
  */
 @Composable
 fun SpectrumChart(
@@ -118,11 +146,13 @@ fun SpectrumChart(
     fillColorAt: ((Float) -> Color)? = null,
     peaks: List<PeakMarker> = emptyList(),
     lineMarkers: List<LineMarker> = emptyList(),
+    userMarkers: List<UserMarker> = emptyList(),
     reference: FloatArray? = null,
     clipped: BooleanArray? = null,
     zoom: ChartZoom? = null,
     emptyHint: String? = null,
     onTap: ((x: Float, tolerance: Float) -> Unit)? = null,
+    markerDrag: MarkerDragCallbacks? = null,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(color = ChartLabel, fontSize = 11.sp) }
@@ -137,6 +167,7 @@ fun SpectrumChart(
     val visibleEnd = xStart + (zoom?.end ?: 1f) * span
 
     val tapHandler by rememberUpdatedState(onTap)
+    val dragHandler by rememberUpdatedState(markerDrag)
     val visibleRange by rememberUpdatedState(visibleStart to visibleEnd)
 
     val gestures = Modifier
@@ -149,17 +180,54 @@ fun SpectrumChart(
             }
         }
         .pointerInput(zoom) {
+            /** Converts a touch position to (x, tolerance) in axis units and passes it on. */
+            fun dispatch(offset: Offset, handler: ((Float, Float) -> Unit)?) {
+                if (handler == null) return
+                val left = PLOT_PADDING.toPx()
+                val width = size.width - 2 * left
+                if (width <= 0f) return
+                val (start, end) = visibleRange
+                val x = start + (offset.x - left) / width * (end - start)
+                handler(x, 24.dp.toPx() / width * abs(end - start))
+            }
             detectTapGestures(
                 onDoubleTap = { zoom?.reset() },
-                onTap = { offset ->
-                    val handler = tapHandler ?: return@detectTapGestures
-                    val left = PLOT_PADDING.toPx()
-                    val width = size.width - 2 * left
-                    if (width <= 0f) return@detectTapGestures
+                onTap = { dispatch(it, tapHandler) },
+                // Handled by the marker drag below; set so that releasing a long press is no tap.
+                onLongPress = {},
+            )
+        }
+        // Last in the chain, so it sees the events before the zoom gesture and can consume them.
+        .pointerInput(Unit) {
+            fun axisX(offset: Offset): Float {
+                val left = PLOT_PADDING.toPx()
+                val width = (size.width - 2 * left).coerceAtLeast(1f)
+                val (start, end) = visibleRange
+                return start + ((offset.x - left) / width).coerceIn(0f, 1f) * (end - start)
+            }
+            fun isOutside(offset: Offset): Boolean {
+                val margin = PLOT_PADDING.toPx()
+                return offset.x < margin || offset.x > size.width - margin || offset.y < 0f || offset.y > size.height
+            }
+            var dragging = false
+            fun finish() {
+                if (dragging) dragHandler?.onEnd()
+                dragging = false
+            }
+            detectDragGesturesAfterLongPress(
+                onDragStart = { offset ->
+                    val handler = dragHandler ?: return@detectDragGesturesAfterLongPress
+                    val width = (size.width - 2 * PLOT_PADDING.toPx()).coerceAtLeast(1f)
                     val (start, end) = visibleRange
-                    val x = start + (offset.x - left) / width * (end - start)
-                    handler(x, 24.dp.toPx() / width * abs(end - start))
+                    dragging = true
+                    handler.onStart(axisX(offset), 24.dp.toPx() / width * abs(end - start))
                 },
+                onDrag = { change, _ ->
+                    change.consume()
+                    if (dragging) dragHandler?.onMove(axisX(change.position), isOutside(change.position))
+                },
+                onDragEnd = { finish() },
+                onDragCancel = { finish() },
             )
         }
 
@@ -184,8 +252,11 @@ fun SpectrumChart(
                 drawSpectrum(plot, values, sampleX, fillColorAt)
                 if (reference != null && reference.size == values.size) drawReference(plot, reference, sampleX)
             }
-            drawPeaks(plot, peaks, textMeasurer, peakStyle)
+            // Marker labels are placed first so that peak labels can move out of their way.
+            val markerLabels = layoutUserMarkerLabels(plot, userMarkers, textMeasurer, peakStyle)
+            drawPeaks(plot, peaks, textMeasurer, peakStyle, avoid = markerLabels.map { it.rect })
             drawLineMarkers(plot, lineMarkers, textMeasurer, peakStyle)
+            drawUserMarkers(plot, markerLabels)
         } else if (emptyHint != null) {
             val layout = textMeasurer.measure(emptyHint, hintStyle)
             drawText(
@@ -333,6 +404,7 @@ private fun DrawScope.drawPeaks(
     peaks: List<PeakMarker>,
     textMeasurer: TextMeasurer,
     style: TextStyle,
+    avoid: List<Rect> = emptyList(),
 ) {
     val placed = ArrayList<Rect>()
     val pad = 3.dp.toPx()
@@ -347,13 +419,17 @@ private fun DrawScope.drawPeaks(
         val w = layout.size.width + 2 * pad
         val h = layout.size.height + pad
         val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
-        val top = (y - h - 4.dp.toPx()).coerceAtLeast(plot.top)
-        val rect = Rect(Offset(left, top), Size(w, h))
+        var rect = Rect(Offset(left, (y - h - 4.dp.toPx()).coerceAtLeast(plot.top)), Size(w, h))
+        // Move below marker labels in the way (each step moves down, so this ends).
+        while (true) {
+            val blocker = avoid.firstOrNull { it.overlaps(rect) } ?: break
+            rect = Rect(Offset(left, blocker.bottom + 2.dp.toPx()), Size(w, h))
+        }
         // Peaks come highest first; skip labels that would cover an already placed one.
-        if (placed.any { it.overlaps(rect) }) continue
+        if (rect.bottom > plot.bottom || placed.any { it.overlaps(rect) }) continue
         placed.add(rect)
         drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
-        drawText(layout, topLeft = Offset(left + pad, top + pad / 2f))
+        drawText(layout, topLeft = Offset(rect.left + pad, rect.top + pad / 2f))
     }
 }
 
@@ -384,6 +460,79 @@ private fun DrawScope.drawLineMarkers(
     }
 }
 
+/** Vertical lines with a dot on the curve; labels along the top, stacked where they would overlap. */
+private class MarkerLabel(
+    val marker: UserMarker,
+    val x: Float,
+    val color: Color,
+    val layout: TextLayoutResult,
+    val rect: Rect,
+)
+
+/** Measures the labels of the visible user markers and places them along the top, stacked where they would overlap. */
+private fun DrawScope.layoutUserMarkerLabels(
+    plot: PlotArea,
+    markers: List<UserMarker>,
+    textMeasurer: TextMeasurer,
+    style: TextStyle,
+): List<MarkerLabel> {
+    val pad = 3.dp.toPx()
+    val placed = ArrayList<MarkerLabel>()
+    for (marker in markers.sortedBy { it.x }) {
+        val x = plot.xOf(marker.x)
+        if (x < plot.left - 1f || x > plot.right + 1f) continue
+        val color = if (marker.removing) MarkerColor.copy(alpha = 0.35f) else MarkerColor
+        val layout = textMeasurer.measure(marker.label, style.copy(color = color))
+        val w = layout.size.width + 2 * pad
+        val h = layout.size.height + pad
+        val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+        var rect = Rect(Offset(left, plot.top), Size(w, h))
+        while (placed.any { it.rect.overlaps(rect) } && rect.bottom + h < plot.bottom) {
+            rect = rect.translate(0f, h + 2.dp.toPx())
+        }
+        placed.add(MarkerLabel(marker, x, color, layout, rect))
+    }
+    return placed
+}
+
+/** Vertical lines with a dot on the curve, and their labels as placed by [layoutUserMarkerLabels]. */
+private fun DrawScope.drawUserMarkers(plot: PlotArea, labels: List<MarkerLabel>) {
+    val pad = 3.dp.toPx()
+    for (label in labels) {
+        val marker = label.marker
+        val color = label.color
+        drawLine(
+            color.copy(alpha = color.alpha * 0.85f),
+            Offset(label.x, plot.top),
+            Offset(label.x, plot.bottom),
+            strokeWidth = (if (marker.active) 2.5.dp else 1.5.dp).toPx(),
+            pathEffect = if (marker.removing) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
+        )
+        if (!marker.value.isNaN()) {
+            val center = Offset(label.x, plot.yOf(marker.value))
+            val r = (if (marker.active) 5.dp else 3.5.dp).toPx()
+            drawCircle(LabelBackground, radius = r + 1.5.dp.toPx(), center = center)
+            drawCircle(color, radius = r, center = center)
+        }
+    }
+    // Labels after all lines, so no line crosses a label.
+    for (label in labels) {
+        val rect = label.rect
+        val active = label.marker.active
+        drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
+        drawRoundRect(
+            label.color.copy(alpha = if (active) label.color.alpha else label.color.alpha * 0.6f),
+            rect.topLeft,
+            rect.size,
+            CornerRadius(4.dp.toPx()),
+            style = Stroke((if (active) 1.5.dp else 1.dp).toPx()),
+        )
+        drawText(label.layout, topLeft = Offset(rect.left + pad, rect.top + pad / 2f))
+    }
+}
+
+/** Color of user placed markers; distinct from peaks (amber) and calibration lines (cyan). */
+val MarkerColor = Color(0xFFE879F9)
 private val NeutralFill = Color(0xFF8FA3BF)
 private val LabelBackground = Color(0xCC0D1117)
 private val ClippedColor = Color(0xFFFF5252)
@@ -415,6 +564,7 @@ private fun CalibratedChartPreview() {
             yScale = yScaleFor(DisplayMode.Intensity, values, autoScale = false),
             fillColorAt = ::wavelengthToColor,
             peaks = listOf(PeakMarker(664f, 0.85f * 230f, "664"), PeakMarker(455f, 0.75f * 230f, "455")),
+            userMarkers = listOf(UserMarker(540f, values[169], "540.0 nm · 137")),
         )
     }
 }

@@ -81,6 +81,15 @@ data class SpectrometerUiState(
     val showReferenceCurve: Boolean = true,
     /** The live camera image can be hidden to give the chart more room. */
     val previewVisible: Boolean = true,
+    /**
+     * Markers placed by the user, as raw camera columns (like calibration points), so they stay
+     * on the same spectral position when the ROI or the mirroring changes.
+     */
+    val markers: List<Float> = emptyList(),
+    /** Index in [markers] of the marker being dragged, if any. */
+    val draggedMarker: Int? = null,
+    /** The dragged marker is off the chart and will be removed when released. */
+    val draggedMarkerRemoving: Boolean = false,
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
@@ -108,6 +117,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             dark = store.loadDark(),
             reference = store.loadReference(),
             calibration = store.loadCalibration(),
+            markers = store.loadMarkers(),
         ),
     )
     val uiState: StateFlow<SpectrometerUiState> = _uiState.asStateFlow()
@@ -297,6 +307,9 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             exposureMs = state.cameraSettings.takeUnless { it.autoExposure }?.let { it.exposure / 10f },
             roi = state.roi.toPixels(info.width, info.height),
             frame = frame,
+            markers = state.markers.map { displayToRaw(it, flip, info.width) }
+                .filter { it >= frame.firstPixel && it <= frame.lastPixel }
+                .sorted(),
             wavelengths = wavelengths,
             calibration = calibration,
             dispersion = calibration?.displayDispersion(flip, info.width),
@@ -315,6 +328,76 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    // --- Markers -------------------------------------------------------------------------------
+
+    /** Snap tolerance (display pixels) of the current marker drag. */
+    private var markerDragTolerance = 0f
+
+    /**
+     * Long press on the chart at [displayPixel] (absolute display column): picks up the marker
+     * within [tolerance] pixels, or places a new one there (snapped to a detected peak).
+     * Returns false if nothing was picked up (no stream, or the marker limit is reached).
+     */
+    fun startMarkerDrag(displayPixel: Float, tolerance: Float): Boolean {
+        val state = _uiState.value
+        val width = state.imageWidth
+        if (width == 0) return false
+        markerDragTolerance = tolerance
+        val distances = state.markers.map { abs(displayToRaw(it, state.flipHorizontal, width) - displayPixel) }
+        val nearest = distances.indices.minByOrNull { distances[it] }?.takeIf { distances[it] <= tolerance }
+        if (nearest != null) {
+            _uiState.update { it.copy(draggedMarker = nearest, draggedMarkerRemoving = false) }
+            return true
+        }
+        if (state.markers.size >= MAX_MARKERS) return false
+        val raw = displayToRaw(snapToPeak(displayPixel, tolerance), state.flipHorizontal, width)
+        _uiState.update {
+            it.copy(markers = it.markers + raw, draggedMarker = it.markers.size, draggedMarkerRemoving = false)
+        }
+        return true
+    }
+
+    /** Moves the dragged marker under the finger; [outside]: the finger left the chart. */
+    fun moveMarker(displayPixel: Float, outside: Boolean) = _uiState.update { state ->
+        val index = state.draggedMarker ?: return@update state
+        if (state.imageWidth == 0) return@update state
+        val raw = displayToRaw(displayPixel, state.flipHorizontal, state.imageWidth)
+        state.copy(
+            markers = state.markers.toMutableList().also { it[index] = raw },
+            draggedMarkerRemoving = outside,
+        )
+    }
+
+    /** Drops the dragged marker: removed if released off the chart, else snapped to a near peak. */
+    fun endMarkerDrag() {
+        _uiState.update { state ->
+            val index = state.draggedMarker ?: return@update state
+            val markers = state.markers.toMutableList()
+            if (state.draggedMarkerRemoving || state.imageWidth == 0) {
+                markers.removeAt(index)
+            } else {
+                val width = state.imageWidth
+                val display = displayToRaw(markers[index], state.flipHorizontal, width)
+                markers[index] = displayToRaw(snapToPeak(display, markerDragTolerance), state.flipHorizontal, width)
+            }
+            state.copy(markers = markers, draggedMarker = null, draggedMarkerRemoving = false)
+        }
+        store.saveMarkers(_uiState.value.markers)
+    }
+
+    fun clearMarkers() {
+        _uiState.update { it.copy(markers = emptyList(), draggedMarker = null, draggedMarkerRemoving = false) }
+        store.saveMarkers(emptyList())
+    }
+
+    /** Sub-pixel position of the detected peak nearest to [displayPixel] within [tolerance], or [displayPixel]. */
+    private fun snapToPeak(displayPixel: Float, tolerance: Float): Float =
+        _spectrum.value?.peaks
+            ?.minByOrNull { abs(it.exactPosition - displayPixel) }
+            ?.takeIf { abs(it.exactPosition - displayPixel) <= tolerance }
+            ?.exactPosition
+            ?: displayPixel
+
     // --- Calibration ---------------------------------------------------------------------------
 
     fun startCalibration() = _uiState.update { it.copy(calibrationSession = CalibrationSession()) }
@@ -328,11 +411,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     fun selectCalibrationPosition(displayPixel: Float, tolerance: Float) {
         val state = _uiState.value
         if (state.calibrationSession == null || state.imageWidth == 0) return
-        val nearestPeak = _spectrum.value?.peaks
-            ?.minByOrNull { abs(it.exactPosition - displayPixel) }
-            ?.takeIf { abs(it.exactPosition - displayPixel) <= tolerance }
-        val position = nearestPeak?.exactPosition ?: displayPixel
-        val raw = displayToRaw(position, state.flipHorizontal, state.imageWidth)
+        val raw = displayToRaw(snapToPeak(displayPixel, tolerance), state.flipHorizontal, state.imageWidth)
         _uiState.update { it.copy(calibrationSession = it.calibrationSession?.copy(selectedRawPixel = raw)) }
     }
 
@@ -371,5 +450,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     private companion object {
         const val STATS_INTERVAL_MS = 500L
+        const val MAX_MARKERS = 12
     }
 }

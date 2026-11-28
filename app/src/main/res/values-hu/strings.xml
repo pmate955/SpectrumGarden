@@ -81,6 +81,7 @@
     <string name="export_axis_nm">Hullámhossz (nm)</string>
     <string name="export_axis_px">Pixel</string>
     <string name="export_peaks">Csúcsok: %1$s</string>
+    <string name="markers_clear">Mind a(z) %1$d marker törlése</string>
 
     <string name="tab_reference">Referencia</string>
     <string name="tab_calibration">Kalibrálás</string>

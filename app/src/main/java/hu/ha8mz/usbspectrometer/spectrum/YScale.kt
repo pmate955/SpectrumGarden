@@ -37,3 +37,11 @@ private fun percentTicks(max: Float, fullScale: Float): YScale {
         .toList()
     return YScale(max, ticks)
 }
+
+/** A chart value as the y axis shows it: % of full scale, % transmission or absorbance; "-" if NaN. */
+fun formatValue(mode: DisplayMode, value: Float): String = when {
+    value.isNaN() -> "–"
+    mode == DisplayMode.Intensity -> "%.1f %%".format(value / 255f * 100f)
+    mode == DisplayMode.Transmission -> "%.1f %%".format(value * 100f)
+    else -> "%.3f".format(value)
+}

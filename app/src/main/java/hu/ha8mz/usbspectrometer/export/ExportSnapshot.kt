@@ -26,6 +26,8 @@ class ExportSnapshot(
     val dispersion: Float?,
     /** Vertical scale of the chart (depends on the display mode). */
     val yScale: YScale,
+    /** User markers within the spectrum, as absolute display columns, left to right. */
+    val markers: List<Float> = emptyList(),
 ) {
     val isCalibrated: Boolean get() = wavelengths != null
 
@@ -39,6 +41,9 @@ class ExportSnapshot(
         return w[i0] + (w[i1] - w[i0]) * t
     }
 
+    /** Chart value ([SpectrumFrame.values]) at a display column, linearly interpolated; NaN outside. */
+    fun valueAt(displayPixel: Float): Float = interpolate(frame.values, displayPixel - frame.firstPixel)
+
     fun peakAxisValues(): List<Pair<Peak, Float>> = frame.peaks.map { it to axisValue(it.exactPosition) }
 
     /** Base file name without extension, e.g. "spectrum_2026-11-26_20-51-03". */
@@ -47,4 +52,12 @@ class ExportSnapshot(
     companion object {
         private val FILE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
     }
+}
+
+/** Linear interpolation of [values] at the fractional index [index]; NaN outside the array. */
+fun interpolate(values: FloatArray, index: Float): Float {
+    if (values.isEmpty() || index < 0f || index > values.lastIndex) return Float.NaN
+    val i0 = index.toInt().coerceAtMost(values.lastIndex)
+    val i1 = (i0 + 1).coerceAtMost(values.lastIndex)
+    return values[i0] + (values[i1] - values[i0]) * (index - i0)
 }

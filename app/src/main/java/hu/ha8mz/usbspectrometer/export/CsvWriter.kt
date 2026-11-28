@@ -38,6 +38,13 @@ object CsvWriter {
         meta("reference", if (s.frame.reference != null) "yes" else "none")
         val peaks = s.peakAxisValues().joinToString("; ") { (_, x) -> f(x, 1) }
         meta(if (s.isCalibrated) "peaks_nm" else "peaks_px", peaks.ifEmpty { "-" })
+        if (s.markers.isNotEmpty()) {
+            val unit = if (s.isCalibrated) "nm" else "px"
+            meta("markers", s.markers.joinToString("; ") { p ->
+                val v = s.valueAt(p)
+                "${f(s.axisValue(p), 2)} $unit = ${if (v.isNaN()) "-" else f(v, 4)} ${s.frame.mode.name.lowercase()}"
+            })
+        }
         meta(
             "columns",
             "intensity = mean of the brightest tenth of the ROI rows per column (at least 3), " +
