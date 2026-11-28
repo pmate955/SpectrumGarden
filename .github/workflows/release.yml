@@ -1,12 +1,12 @@
 # Builds a signed APK and AAB when a version tag (v1.2.3) is pushed, and attaches them to a
 # GitHub release. The AAB is signed with the upload key, so it can be uploaded to Google Play.
+# The release notes list the commits since the previous version tag (.github/scripts/release-notes.sh).
 #
 # Required repository secrets (Settings › Secrets and variables › Actions):
 #   KEYSTORE_FILE      the upload keystore, base64 encoded
 #   KEYSTORE_PASSWORD  keystore password
 #   KEY_ALIAS          key alias in the keystore
 #   KEY_PASSWORD       key password
-# (The same names as in the BelkaRx repository, which uses the same upload key.)
 name: Release
 
 on:
@@ -22,6 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history and tags: the release notes list the commits since the previous tag.
+          fetch-depth: 0
 
       - name: Version from tag
         id: version
@@ -86,8 +89,13 @@ jobs:
           name: SpectrumGarden-${{ steps.version.outputs.name }}
           path: dist/*
 
+      - name: Release notes
+        run: |
+          bash .github/scripts/release-notes.sh "$GITHUB_REF_NAME" "${{ steps.version.outputs.name }}" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: softprops/action-gh-release@v2
         with:
           name: SpectrumGarden ${{ steps.version.outputs.name }}
+          body_path: ${{ runner.temp }}/release-notes.md
           files: dist/*
-          generate_release_notes: true
