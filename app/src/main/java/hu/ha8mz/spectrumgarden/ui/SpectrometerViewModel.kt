@@ -38,7 +38,8 @@ import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
-enum class ControlTab { Roi, Camera, Processing, Reference, Calibration }
+/** Sections of the settings sheet. Calibration is a separate mode, not a section. */
+enum class ControlTab { Roi, Camera, Processing, Reference }
 
 /** Runtime CAMERA permission; Android requires it for USB video class devices. */
 enum class CameraPermission { Unknown, Granted, Denied, PermanentlyDenied }
@@ -69,7 +70,8 @@ data class SpectrometerUiState(
     val flipHorizontal: Boolean = true,
     val roi: Roi = Roi(),
     val processing: ProcessingSettings = ProcessingSettings(),
-    val selectedTab: ControlTab = ControlTab.Roi,
+    /** The section shown in the settings sheet, or null when the sheet is closed. */
+    val openSheet: ControlTab? = null,
     val calibration: Calibration? = null,
     /** Non-null while calibration mode is open. */
     val calibrationSession: CalibrationSession? = null,
@@ -81,6 +83,8 @@ data class SpectrometerUiState(
     val showReferenceCurve: Boolean = true,
     /** The live camera image can be hidden to give the chart more room. */
     val previewVisible: Boolean = true,
+    /** The camera image is shown full size (16:9, ROI editable) instead of as a strip around the ROI. */
+    val previewExpanded: Boolean = false,
     /**
      * Markers placed by the user, as raw camera columns (like calibration points), so they stay
      * on the same spectral position when the ROI or the mirroring changes.
@@ -190,18 +194,15 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     fun releasePreviewTexture(texture: SurfaceTexture) = camera.releasePreviewTexture(texture)
 
-    /** Leaving the calibration tab discards an unsaved calibration. */
-    fun selectTab(tab: ControlTab) = _uiState.update {
-        it.copy(
-            selectedTab = tab,
-            calibrationSession = if (tab == ControlTab.Calibration) it.calibrationSession else null,
-        )
-    }
+    /** Opens the settings sheet on [tab], or closes it with null. */
+    fun openSheet(tab: ControlTab?) = _uiState.update { it.copy(openSheet = tab) }
 
     fun setPreviewVisible(visible: Boolean) {
         _uiState.update { it.copy(previewVisible = visible) }
         store.savePreviewVisible(visible)
     }
+
+    fun setPreviewExpanded(expanded: Boolean) = _uiState.update { it.copy(previewExpanded = expanded) }
 
     fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
         val newSettings = transform(_uiState.value.cameraSettings)
@@ -400,7 +401,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     // --- Calibration ---------------------------------------------------------------------------
 
-    fun startCalibration() = _uiState.update { it.copy(calibrationSession = CalibrationSession()) }
+    fun startCalibration() = _uiState.update { it.copy(calibrationSession = CalibrationSession(), openSheet = null) }
 
     fun cancelCalibration() = _uiState.update { it.copy(calibrationSession = null) }
 

@@ -27,7 +27,7 @@ import hu.ha8mz.spectrumgarden.R
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
 import hu.ha8mz.spectrumgarden.spectrum.RoiPixels
 import hu.ha8mz.spectrumgarden.spectrum.StoredSpectrum
-import hu.ha8mz.spectrumgarden.ui.theme.Amber
+import hu.ha8mz.spectrumgarden.ui.theme.Accent
 import hu.ha8mz.spectrumgarden.ui.theme.SuccessGreen
 import java.text.DateFormat
 import java.util.Date
@@ -126,9 +126,9 @@ private fun CaptureSection(
 
         val (status, color) = when {
             stored == null -> stringResource(R.string.reference_status_none) to MaterialTheme.colorScheme.onSurfaceVariant
-            !valid -> stringResource(R.string.reference_status_roi_changed) to Amber
+            !valid -> stringResource(R.string.reference_status_roi_changed) to Accent
             stored.exposure != currentExposure ->
-                stringResource(R.string.reference_status_exposure_changed, stored.time()) to Amber
+                stringResource(R.string.reference_status_exposure_changed, stored.time()) to Accent
             else -> stringResource(R.string.reference_status_active, stored.time()) to SuccessGreen
         }
         Text(status, style = MaterialTheme.typography.bodySmall, color = color)

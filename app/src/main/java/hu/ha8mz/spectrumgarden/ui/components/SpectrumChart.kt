@@ -42,12 +42,13 @@ import hu.ha8mz.spectrumgarden.spectrum.isMultipleOf
 import hu.ha8mz.spectrumgarden.spectrum.niceStep
 import hu.ha8mz.spectrumgarden.spectrum.wavelengthToColor
 import hu.ha8mz.spectrumgarden.spectrum.yScaleFor
-import hu.ha8mz.spectrumgarden.ui.theme.Amber
+import hu.ha8mz.spectrumgarden.ui.theme.Accent
 import hu.ha8mz.spectrumgarden.ui.theme.ChartGrid
 import hu.ha8mz.spectrumgarden.ui.theme.ChartGridMajor
 import hu.ha8mz.spectrumgarden.ui.theme.ChartLabel
 import hu.ha8mz.spectrumgarden.ui.theme.ChartLine
-import hu.ha8mz.spectrumgarden.ui.theme.Cyan
+import hu.ha8mz.spectrumgarden.ui.theme.ErrorRed
+import hu.ha8mz.spectrumgarden.ui.theme.OnAccentContainer
 import hu.ha8mz.spectrumgarden.ui.theme.SpectrometerTheme
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -157,8 +158,9 @@ fun SpectrumChart(
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(color = ChartLabel, fontSize = 11.sp) }
     val hintStyle = remember { TextStyle(color = ChartLabel, fontSize = 14.sp) }
-    val peakStyle = remember {
-        TextStyle(color = Amber, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+    val peakStyle = remember { TextStyle(color = PeakLabel, fontSize = 12.sp, fontFeatureSettings = "tnum") }
+    val markerStyle = remember {
+        TextStyle(color = OnAccentContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
     }
 
     val fullEnd = if (xEnd != xStart) xEnd else xStart + 1f
@@ -236,14 +238,17 @@ fun SpectrumChart(
             left = PLOT_PADDING.toPx(),
             top = 8.dp.toPx(),
             right = size.width - PLOT_PADDING.toPx(),
-            bottom = size.height - 20.dp.toPx(),
+            // Room for the axis labels, and for the wavelength color strip once calibrated.
+            bottom = size.height - (if (fillColorAt != null) 27.dp else 20.dp).toPx(),
             xStart = visibleStart,
             xEnd = visibleEnd,
             yMax = yScale.max.coerceAtLeast(1e-6f),
         )
         if (plot.width <= 0f || plot.height <= 0f) return@Canvas
 
-        drawGrid(plot, yScale, textMeasurer, labelStyle)
+        val stripHeight = if (fillColorAt != null) 5.dp.toPx() else 0f
+        drawGrid(plot, yScale, textMeasurer, labelStyle, labelOffset = stripHeight + 2.dp.toPx())
+        if (fillColorAt != null) drawColorStrip(plot, fillColorAt, stripHeight)
 
         if (values != null && values.size >= 2) {
             val sampleX = { i: Int -> xStart + span * i / values.lastIndex }
@@ -253,9 +258,9 @@ fun SpectrumChart(
                 if (reference != null && reference.size == values.size) drawReference(plot, reference, sampleX)
             }
             // Marker labels are placed first so that peak labels can move out of their way.
-            val markerLabels = layoutUserMarkerLabels(plot, userMarkers, textMeasurer, peakStyle)
+            val markerLabels = layoutUserMarkerLabels(plot, userMarkers, textMeasurer, markerStyle)
             drawPeaks(plot, peaks, textMeasurer, peakStyle, avoid = markerLabels.map { it.rect })
-            drawLineMarkers(plot, lineMarkers, textMeasurer, peakStyle)
+            drawLineMarkers(plot, lineMarkers, textMeasurer, markerStyle)
             drawUserMarkers(plot, markerLabels)
         } else if (emptyHint != null) {
             val layout = textMeasurer.measure(emptyHint, hintStyle)
@@ -287,36 +292,58 @@ private class PlotArea(
     fun yOf(v: Float): Float = bottom - (v / yMax).coerceIn(0f, 1f) * height
 }
 
-private fun DrawScope.drawGrid(plot: PlotArea, yScale: YScale, textMeasurer: TextMeasurer, labelStyle: TextStyle) {
+/** The wavelength colors in a thin strip just below the plot (Spectral Workbench style). */
+private fun DrawScope.drawColorStrip(plot: PlotArea, colorAt: (Float) -> Color, height: Float) {
+    val stops = Array(GRADIENT_STOPS) { i ->
+        val t = i / (GRADIENT_STOPS - 1f)
+        t to colorAt(plot.xStart + t * (plot.xEnd - plot.xStart))
+    }
+    drawRect(
+        Brush.horizontalGradient(*stops, startX = plot.left, endX = plot.right),
+        topLeft = Offset(plot.left, plot.bottom + 1.dp.toPx()),
+        size = Size(plot.width, height),
+    )
+}
+
+private fun DrawScope.drawGrid(
+    plot: PlotArea,
+    yScale: YScale,
+    textMeasurer: TextMeasurer,
+    labelStyle: TextStyle,
+    labelOffset: Float,
+) {
     val thin = 1.dp.toPx()
 
-    for ((value, label) in yScale.ticks) {
+    for ((value, _) in yScale.ticks) {
         val y = plot.yOf(value)
         drawLine(if (value == 0f) ChartGridMajor else ChartGrid, Offset(plot.left, y), Offset(plot.right, y), thin)
-        if (value != 0f) {
-            val layout = textMeasurer.measure(label, labelStyle)
-            drawText(layout, topLeft = Offset(plot.left + 3.dp.toPx(), y - layout.size.height - 1.dp.toPx()))
-        }
     }
 
-    // Major step: a "nice" number giving roughly 8 labels; minor lines at a fifth of it.
+    // Only labelled lines: a "nice" step giving roughly 8 of them.
     val range = plot.xEnd - plot.xStart
-    val major = niceStep(range / 8f)
-    val minor = major / 5f
-    val drawMinor = plot.width / (range / minor) >= 6.dp.toPx()
-    val step = if (drawMinor) minor else major
-
+    val step = niceStep(range / 8f)
     var x = ceil(plot.xStart / step) * step
     while (x <= plot.xEnd) {
         val px = plot.xOf(x)
-        val isMajor = isMultipleOf(x, major)
-        drawLine(if (isMajor) ChartGridMajor else ChartGrid, Offset(px, plot.top), Offset(px, plot.bottom), thin)
-        if (isMajor) {
-            val layout = textMeasurer.measure(formatTick(x), labelStyle)
-            val labelX = (px - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
-            drawText(layout, topLeft = Offset(labelX, plot.bottom + 3.dp.toPx()))
-        }
+        drawLine(ChartGrid, Offset(px, plot.top), Offset(px, plot.bottom), thin)
+        val layout = textMeasurer.measure(formatTick(x), labelStyle)
+        val labelX = (px - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
+        drawText(layout, topLeft = Offset(labelX, plot.bottom + labelOffset + 2.dp.toPx()))
         x += step
+    }
+
+    // Y labels last, on a backdrop, so that no grid line runs through them.
+    val pad = 2.dp.toPx()
+    for ((value, label) in yScale.ticks) {
+        if (value == 0f) continue
+        val layout = textMeasurer.measure(label, labelStyle)
+        val topLeft = Offset(plot.left + 3.dp.toPx(), plot.yOf(value) - layout.size.height - 1.dp.toPx())
+        drawRect(
+            LabelBackground,
+            topLeft = topLeft - Offset(pad, 0f),
+            size = Size(layout.size.width + 2 * pad, layout.size.height.toFloat()),
+        )
+        drawText(layout, topLeft = topLeft)
     }
 }
 
@@ -343,7 +370,7 @@ private fun DrawScope.drawSpectrum(
     val brush = if (fillColorAt != null) {
         val stops = Array(GRADIENT_STOPS) { i ->
             val t = i / (GRADIENT_STOPS - 1f)
-            t to fillColorAt(plot.xStart + t * (plot.xEnd - plot.xStart))
+            t to fillColorAt(plot.xStart + t * (plot.xEnd - plot.xStart)).copy(alpha = FILL_ALPHA)
         }
         Brush.horizontalGradient(*stops, startX = plot.left, endX = plot.right)
     } else {
@@ -377,7 +404,7 @@ private fun DrawScope.drawReference(plot: PlotArea, reference: FloatArray, sampl
             moveTo(plot.xOf(sampleX(run.first)), plot.yOf(reference[run.first]))
             for (i in run.first + 1..run.last) lineTo(plot.xOf(sampleX(i)), plot.yOf(reference[i]))
         }
-        drawPath(path, Cyan.copy(alpha = 0.8f), style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash))
+        drawPath(path, ReferenceColor, style = Stroke(width = 1.5.dp.toPx(), pathEffect = dash))
     }
 }
 
@@ -413,8 +440,6 @@ private fun DrawScope.drawPeaks(
         val x = plot.xOf(peak.x)
         if (x < plot.left || x > plot.right) continue
         val y = plot.yOf(peak.value)
-        drawLine(Amber.copy(alpha = 0.55f), Offset(x, y), Offset(x, plot.bottom), strokeWidth = 1.dp.toPx())
-
         val layout = textMeasurer.measure(peak.label, style)
         val w = layout.size.width + 2 * pad
         val h = layout.size.height + pad
@@ -428,7 +453,8 @@ private fun DrawScope.drawPeaks(
         // Peaks come highest first; skip labels that would cover an already placed one.
         if (rect.bottom > plot.bottom || placed.any { it.overlaps(rect) }) continue
         placed.add(rect)
-        drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
+        // Plain text; a backdrop only where it was pushed down onto the curve.
+        if (rect.top > y - h) drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
         drawText(layout, topLeft = Offset(rect.left + pad, rect.top + pad / 2f))
     }
 }
@@ -447,15 +473,15 @@ private fun DrawScope.drawLineMarkers(
             marker.color,
             Offset(x, plot.top),
             Offset(x, plot.bottom),
-            strokeWidth = 2.dp.toPx(),
+            strokeWidth = 1.5.dp.toPx(),
             pathEffect = if (marker.dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
         )
         val label = marker.label ?: continue
-        val layout = textMeasurer.measure(label, style.copy(color = marker.color))
+        val layout = textMeasurer.measure(label, style)
         val w = layout.size.width + 2 * pad
         val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
         val top = plot.bottom - layout.size.height - 2 * pad
-        drawRoundRect(LabelBackground, Offset(left, top), Size(w, layout.size.height + pad), CornerRadius(4.dp.toPx()))
+        drawRoundRect(MarkerLabelBackground, Offset(left, top), Size(w, layout.size.height + pad), CornerRadius(4.dp.toPx()))
         drawText(layout, topLeft = Offset(left + pad, top + pad / 2f))
     }
 }
@@ -482,7 +508,8 @@ private fun DrawScope.layoutUserMarkerLabels(
         val x = plot.xOf(marker.x)
         if (x < plot.left - 1f || x > plot.right + 1f) continue
         val color = if (marker.removing) MarkerColor.copy(alpha = 0.35f) else MarkerColor
-        val layout = textMeasurer.measure(marker.label, style.copy(color = color))
+        val textColor = style.color.copy(alpha = if (marker.removing) 0.4f else 1f)
+        val layout = textMeasurer.measure(marker.label, style.copy(color = textColor))
         val w = layout.size.width + 2 * pad
         val h = layout.size.height + pad
         val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
@@ -505,7 +532,7 @@ private fun DrawScope.drawUserMarkers(plot: PlotArea, labels: List<MarkerLabel>)
             color.copy(alpha = color.alpha * 0.85f),
             Offset(label.x, plot.top),
             Offset(label.x, plot.bottom),
-            strokeWidth = (if (marker.active) 2.5.dp else 1.5.dp).toPx(),
+            strokeWidth = (if (marker.active) 2.dp else 1.dp).toPx(),
             pathEffect = if (marker.removing) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
         )
         if (!marker.value.isNaN()) {
@@ -519,23 +546,23 @@ private fun DrawScope.drawUserMarkers(plot: PlotArea, labels: List<MarkerLabel>)
     for (label in labels) {
         val rect = label.rect
         val active = label.marker.active
-        drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
-        drawRoundRect(
-            label.color.copy(alpha = if (active) label.color.alpha else label.color.alpha * 0.6f),
-            rect.topLeft,
-            rect.size,
-            CornerRadius(4.dp.toPx()),
-            style = Stroke((if (active) 1.5.dp else 1.dp).toPx()),
-        )
+        drawRoundRect(MarkerLabelBackground, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()))
+        if (active) {
+            drawRoundRect(label.color, rect.topLeft, rect.size, CornerRadius(4.dp.toPx()), style = Stroke(1.dp.toPx()))
+        }
         drawText(label.layout, topLeft = Offset(rect.left + pad, rect.top + pad / 2f))
     }
 }
 
-/** Color of user placed markers; distinct from peaks (amber) and calibration lines (cyan). */
-val MarkerColor = Color(0xFFE879F9)
-private val NeutralFill = Color(0xFF8FA3BF)
-private val LabelBackground = Color(0xCC0D1117)
-private val ClippedColor = Color(0xFFFF5252)
+/** Color of user placed markers (and calibration lines): the app accent. */
+val MarkerColor = Accent
+private val MarkerLabelBackground = Color(0xF226231F)
+private val PeakLabel = Color(0xFFC9CAC6)
+private val ReferenceColor = Color(0xCCA6A7A3)
+private val NeutralFill = Color(0xFF8F918C)
+private val LabelBackground = Color(0xD9121314)
+private val ClippedColor = ErrorRed
+private const val FILL_ALPHA = 1f
 private const val GRADIENT_STOPS = 96
 
 /** Synthetic grow-light-like spectrum, used only for previews. */

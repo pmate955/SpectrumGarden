@@ -12,13 +12,11 @@
     <string name="preview_no_device_subtitle">Connect the spectrometer with a USB OTG adapter.</string>
     <string name="preview_error_title">Camera error</string>
 
-    <string name="spectrum_title">Spectrum</string>
-    <string name="spectrum_uncalibrated">UNCALIBRATED</string>
     <string name="spectrum_empty_hint">Waiting for camera data…</string>
 
-    <string name="tab_roi">ROI</string>
+    <string name="tab_roi">Region</string>
     <string name="tab_camera">Camera</string>
-    <string name="tab_processing">Processing</string>
+    <string name="tab_processing">Signal</string>
     <string name="controls_placeholder">Settings become available once the spectrometer is connected.</string>
 
     <string name="status_waiting_permission">Waiting for USB permission…</string>
@@ -29,8 +27,8 @@
     <string name="preview_permission_denied_title">USB access denied</string>
     <string name="preview_permission_denied_subtitle">The app cannot read the spectrometer without USB permission.</string>
 
-    <string name="camera_peak_level">Peak level</string>
-    <string name="camera_saturated">SATURATED</string>
+    <string name="camera_peak_level">Brightest pixel</string>
+    <string name="camera_saturated">Clipping</string>
     <string name="camera_auto_exposure">Auto exposure</string>
     <string name="camera_exposure">Exposure</string>
     <string name="camera_exposure_unsupported">This camera does not report an exposure range.</string>
@@ -41,7 +39,6 @@
     <string name="preview_camera_permission_subtitle">Android only gives access to USB cameras (like the spectrometer) to apps with the camera permission.</string>
     <string name="action_grant">Allow</string>
     <string name="action_open_settings">Open settings</string>
-
 
     <string name="roi_locate">Find spectrum</string>
     <string name="roi_reset">Reset</string>
@@ -59,22 +56,16 @@
     <string name="processing_show_peaks">Show peaks</string>
     <string name="processing_reset">Reset averaging</string>
 
-    <string name="spectrum_max">Max: %1$s</string>
-    <string name="spectrum_calibrated">CALIBRATED</string>
-    <string name="spectrum_calibrating">CALIBRATING</string>
-
-    <string name="calibration_title">Calibration</string>
-    <string name="calibration_step_select">Light the spectrometer with a CFL lamp, then tap a peak on the chart.</string>
-    <string name="calibration_step_assign">Selected: %1$s px. Pick its wavelength:</string>
+    <string name="calibration_title">Calibrate</string>
+    <string name="calibration_step_select">Point the spectrometer at a fluorescent lamp (CFL), then tap a peak on the chart.</string>
+    <string name="calibration_step_assign">Which line is at px %1$s?</string>
     <string name="calibration_custom_nm">Other wavelength (nm)</string>
     <string name="calibration_add">Add</string>
-    <string name="calibration_point">%1$s nm ← %2$s px</string>
-    <string name="calibration_dispersion">Dispersion: %1$s nm/px</string>
+    <string name="calibration_point">%1$s nm · px %2$s</string>
     <string name="calibration_rms">Fit error (RMS): %1$s nm</string>
     <string name="calibration_wrong_direction">Wavelength decreases to the right. Check the assigned lines, or toggle "Mirror image" on the ROI tab and calibrate again.</string>
-    <string name="calibration_cancel">Cancel</string>
-    <string name="calibration_clear">Delete saved</string>
     <string name="calibration_save">Save</string>
+    <string name="calibration_cancel_action">Cancel calibration</string>
 
     <string name="action_share">Share</string>
     <string name="export_saved">Saved to %1$s</string>
@@ -87,16 +78,11 @@
     <string name="export_axis_nm">Wavelength (nm)</string>
     <string name="export_axis_px">Pixel</string>
     <string name="export_peaks">Peaks: %1$s</string>
-    <!-- Content description: clears all user markers; %1$d = number of markers -->
-    <string name="markers_clear">Remove all %1$d markers</string>
 
     <string name="tab_reference">Reference</string>
-    <string name="tab_calibration">Calibration</string>
     <string name="preview_show">Show camera image</string>
     <string name="preview_hide">Hide camera image</string>
     <string name="chart_zoom_reset">Full view</string>
-    <string name="spectrum_min">Min: %1$s</string>
-    <string name="badge_dark">Dark</string>
 
     <string name="mode_intensity">Intensity</string>
     <string name="mode_transmission">Transmission</string>
@@ -118,10 +104,23 @@
     <string name="reference_display">Display</string>
     <string name="reference_show_curve">Show reference curve</string>
 
-    <string name="calibration_saved_title">Saved calibration</string>
-    <string name="calibration_none">Not calibrated yet. You need a CFL lamp.</string>
-    <string name="calibration_start">New calibration</string>
-
     <string name="export_dark_subtracted">dark frame subtracted</string>
     <string name="export_dips">Dips: %1$s</string>
+
+    <string name="tool_calibrate">Calibrate</string>
+    <string name="sheet_close">Close settings</string>
+    <string name="preview_enlarge">Enlarge camera image</string>
+    <string name="preview_shrink">Shrink camera image</string>
+    <string name="calibration_remove_point">Remove %1$s nm</string>
+    <string name="calibration_fit_summary">%1$d lines · %2$s nm per pixel</string>
+    <string name="calibration_need_third">Assign a third line to check how well they fit.</string>
+    <string name="calibration_need_two">Assign at least two lines.</string>
+    <string name="status_calibrated">Calibrated</string>
+    <string name="status_uncalibrated">Not calibrated</string>
+    <string name="status_calibrating">Calibrating</string>
+    <string name="status_dark">Dark subtracted</string>
+    <string name="status_auto_exposure">Auto exposure</string>
+    <string name="action_more">More options</string>
+    <string name="menu_remove_markers">Remove markers (%1$d)</string>
+    <string name="menu_delete_calibration">Delete calibration</string>
 </resources>

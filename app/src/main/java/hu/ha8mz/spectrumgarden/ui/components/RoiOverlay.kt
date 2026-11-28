@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import hu.ha8mz.spectrumgarden.spectrum.Roi
-import hu.ha8mz.spectrumgarden.ui.theme.Amber
+import hu.ha8mz.spectrumgarden.ui.theme.Accent
 import kotlin.math.abs
 
 private enum class DragMode { Move, ResizeStart, ResizeEnd }
@@ -23,9 +23,10 @@ private enum class DragMode { Move, ResizeStart, ResizeEnd }
 /**
  * Draws the ROI over the camera preview (display coordinates) and lets the user move it by
  * dragging, or change its horizontal extent by dragging its left / right edge.
+ * With [editable] false it is only drawn.
  */
 @Composable
-fun RoiOverlay(roi: Roi, onRoiChange: (Roi) -> Unit, modifier: Modifier = Modifier) {
+fun RoiOverlay(roi: Roi, onRoiChange: (Roi) -> Unit, modifier: Modifier = Modifier, editable: Boolean = true) {
     val currentRoi by rememberUpdatedState(roi)
     val onChange by rememberUpdatedState(onRoiChange)
     val dragState = remember { arrayOfNulls<DragMode>(1) }
@@ -33,7 +34,8 @@ fun RoiOverlay(roi: Roi, onRoiChange: (Roi) -> Unit, modifier: Modifier = Modifi
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(editable) {
+                if (!editable) return@pointerInput
                 val edgeTolerance = 24.dp.toPx()
                 detectDragGestures(
                     onDragStart = { start ->
@@ -69,7 +71,7 @@ fun RoiOverlay(roi: Roi, onRoiChange: (Roi) -> Unit, modifier: Modifier = Modifi
             },
     ) {
         val rect = roi.toRect(size)
-        val stroke = 2.dp.toPx()
+        val stroke = 1.5.dp.toPx()
         // Keep very thin ROIs visible.
         val minVisible = 4.dp.toPx()
         val visible = if (rect.height < minVisible) {
@@ -78,14 +80,15 @@ fun RoiOverlay(roi: Roi, onRoiChange: (Roi) -> Unit, modifier: Modifier = Modifi
             rect
         }
 
-        drawRect(Amber.copy(alpha = 0.12f), visible.topLeft, visible.size)
-        drawRect(Amber, visible.topLeft, visible.size, style = Stroke(stroke))
+        drawRect(Accent.copy(alpha = 0.10f), visible.topLeft, visible.size)
+        drawRect(Accent, visible.topLeft, visible.size, style = Stroke(stroke))
+        if (!editable) return@Canvas
 
         // Edge handles.
         val handleHeight = maxOf(visible.height + 12.dp.toPx(), 20.dp.toPx())
         val handleTop = visible.center.y - handleHeight / 2
         for (x in listOf(visible.left, visible.right)) {
-            drawLine(Amber, Offset(x, handleTop), Offset(x, handleTop + handleHeight), strokeWidth = 4.dp.toPx())
+            drawLine(Accent, Offset(x, handleTop), Offset(x, handleTop + handleHeight), strokeWidth = 4.dp.toPx())
         }
     }
 }

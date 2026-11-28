@@ -5,22 +5,24 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val SpectrometerColors = darkColorScheme(
-    primary = Amber,
-    onPrimary = OnAmber,
-    primaryContainer = AmberContainer,
-    onPrimaryContainer = Amber,
-    secondary = Cyan,
-    onSecondary = OnCyan,
+    primary = Accent,
+    onPrimary = OnAccent,
+    primaryContainer = AccentContainer,
+    onPrimaryContainer = OnAccentContainer,
+    secondary = Accent,
+    onSecondary = OnAccent,
+    secondaryContainer = SurfaceHighest,
+    onSecondaryContainer = OnBackground,
+    tertiary = Accent,
     background = Background,
     onBackground = OnBackground,
-    surface = Surface,
+    surface = Background,
     onSurface = OnBackground,
-    surfaceVariant = SurfaceHigh,
+    surfaceVariant = SurfaceHighest,
     onSurfaceVariant = OnSurfaceVariant,
     surfaceContainerLowest = Background,
     surfaceContainerLow = Surface,
@@ -35,15 +37,13 @@ private val SpectrometerColors = darkColorScheme(
 private val BaseTypography = Typography()
 
 private val SpectrometerTypography = BaseTypography.copy(
-    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 20.sp),
-    labelSmall = BaseTypography.labelSmall.copy(letterSpacing = 0.4.sp),
+    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.Medium, fontSize = 20.sp),
 )
 
-/** Monospaced style for numeric readouts (nm values, exposure, coordinates). */
+/** Numeric readouts (nm values, exposure, coordinates): equal-width digits so values don't jitter. */
 val NumericTextStyle = TextStyle(
-    fontFamily = FontFamily.Monospace,
     fontSize = 13.sp,
-    fontWeight = FontWeight.Medium,
+    fontFeatureSettings = "tnum",
 )
 
 /**
