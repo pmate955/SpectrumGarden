@@ -1,0 +1,329 @@
+package hu.ha8mz.spectrumgarden.export
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import androidx.compose.ui.graphics.toArgb
+import hu.ha8mz.spectrumgarden.R
+import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
+import hu.ha8mz.spectrumgarden.spectrum.formatTick
+import hu.ha8mz.spectrumgarden.spectrum.formatValue
+import hu.ha8mz.spectrumgarden.ui.components.MarkerColor
+import hu.ha8mz.spectrumgarden.spectrum.isMultipleOf
+import hu.ha8mz.spectrumgarden.spectrum.niceStep
+import hu.ha8mz.spectrumgarden.spectrum.wavelengthToColor
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlin.math.ceil
+
+/** Draws a spectrum snapshot as a self-contained image (header, chart, axes, peak list). */
+class SpectrumImageRenderer(private val context: Context) {
+
+    fun render(s: ExportSnapshot, width: Int = 1920, height: Int = 1080): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(BACKGROUND)
+
+        drawHeader(canvas, s)
+
+        val plot = RectF(150f, 200f, width - 60f, height - 150f)
+        val xStart = s.axisValue(s.frame.firstPixel.toFloat())
+        val xEnd = s.axisValue(s.frame.lastPixel.toFloat())
+        val yMax = s.yScale.max.coerceAtLeast(1e-6f)
+        fun xOf(x: Float) = plot.left + (x - xStart) / (xEnd - xStart) * plot.width()
+        fun yOf(v: Float) = plot.bottom - (v / yMax).coerceIn(0f, 1f) * plot.height()
+
+        drawGrid(canvas, plot, s, xStart, xEnd, ::xOf, ::yOf)
+        drawClipped(canvas, plot, s)
+        drawCurve(canvas, plot, s.frame.values, ::yOf, fillWith = s.wavelengths)
+        val reference = s.frame.reference
+        if (reference != null && s.frame.mode == DisplayMode.Intensity) {
+            drawCurve(canvas, plot, reference, ::yOf, fillWith = null, stroke = referencePaint)
+        }
+        val markerLabels = layoutMarkerLabels(plot, s, ::xOf)
+        drawPeaks(canvas, plot, s, ::xOf, ::yOf, avoid = markerLabels.map { it.second })
+        drawMarkers(canvas, plot, s, ::xOf, ::yOf, markerLabels)
+        drawFooter(canvas, plot, s)
+        return bitmap
+    }
+
+    private fun drawHeader(canvas: Canvas, s: ExportSnapshot) {
+        canvas.drawText(context.getString(R.string.app_name), 60f, 82f, titlePaint)
+        val time = s.timestamp.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
+        val exposure = s.exposureMs?.let { "%.1f ms".format(it) } ?: context.getString(R.string.export_exposure_auto)
+        val details = listOf(
+            time,
+            "${s.deviceName} · ${s.imageWidth}×${s.imageHeight} ${s.streamFormat}",
+            context.getString(R.string.export_exposure, exposure),
+        ).joinToString("   ·   ")
+        canvas.drawText(details, 60f, 130f, subtitlePaint)
+
+        val cal = s.calibration
+        val calText = if (cal != null && s.isCalibrated && s.dispersion != null) {
+            context.getString(
+                R.string.export_calibration,
+                "%.3f".format(s.dispersion),
+                "%.2f".format(cal.fit.rmsError),
+                cal.points.size,
+            )
+        } else {
+            context.getString(R.string.export_uncalibrated)
+        }
+        val extras = buildList {
+            add(context.getString(modeLabel(s.frame.mode)))
+            if (s.frame.darkApplied) add(context.getString(R.string.export_dark_subtracted))
+        }.joinToString("   ·   ")
+        canvas.drawText("$calText   ·   $extras", 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)
+    }
+
+    private fun drawGrid(
+        canvas: Canvas,
+        plot: RectF,
+        s: ExportSnapshot,
+        xStart: Float,
+        xEnd: Float,
+        xOf: (Float) -> Float,
+        yOf: (Float) -> Float,
+    ) {
+        for ((value, label) in s.yScale.ticks) {
+            val y = yOf(value)
+            canvas.drawLine(plot.left, y, plot.right, y, if (value == 0f) gridMajorPaint else gridPaint)
+            canvas.drawText(label, plot.left - 16f - labelPaint.measureText(label), y + 10f, labelPaint)
+        }
+
+        val major = niceStep((xEnd - xStart) / 10f)
+        val minor = major / 5f
+        var x = ceil(xStart / minor) * minor
+        while (x <= xEnd) {
+            val px = xOf(x)
+            val isMajor = isMultipleOf(x, major)
+            canvas.drawLine(px, plot.top, px, plot.bottom, if (isMajor) gridMajorPaint else gridPaint)
+            if (isMajor) {
+                val label = formatTick(x)
+                canvas.drawText(label, px - labelPaint.measureText(label) / 2f, plot.bottom + 36f, labelPaint)
+            }
+            x += minor
+        }
+    }
+
+    /** Draws a curve with gaps at NaN samples; fills below it when [fillWith] (or neutral) applies. */
+    private fun drawCurve(
+        canvas: Canvas,
+        plot: RectF,
+        values: FloatArray,
+        yOf: (Float) -> Float,
+        fillWith: FloatArray?,
+        stroke: Paint = linePaint,
+    ) {
+        val last = values.lastIndex
+        if (last < 1) return
+        fun sx(i: Int) = plot.left + plot.width() * i / last
+
+        val fill = if (stroke === linePaint) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = if (fillWith != null) {
+                    val stops = 128
+                    val colors = IntArray(stops) { k ->
+                        wavelengthToColor(fillWith[(k.toFloat() / (stops - 1) * last).toInt()]).toArgb()
+                    }
+                    LinearGradient(plot.left, 0f, plot.right, 0f, colors, null, Shader.TileMode.CLAMP)
+                } else {
+                    LinearGradient(0f, plot.top, 0f, plot.bottom, NEUTRAL_TOP, NEUTRAL_BOTTOM, Shader.TileMode.CLAMP)
+                }
+            }
+        } else {
+            null
+        }
+
+        var i = 0
+        while (i <= last) {
+            if (values[i].isNaN()) { i++; continue }
+            var j = i
+            while (j + 1 <= last && !values[j + 1].isNaN()) j++
+            if (j > i) {
+                val line = Path().apply {
+                    moveTo(sx(i), yOf(values[i]))
+                    for (k in i + 1..j) lineTo(sx(k), yOf(values[k]))
+                }
+                if (fill != null) {
+                    val area = Path(line).apply {
+                        lineTo(sx(j), plot.bottom)
+                        lineTo(sx(i), plot.bottom)
+                        close()
+                    }
+                    canvas.drawPath(area, fill)
+                }
+                canvas.drawPath(line, stroke)
+            }
+            i = j + 1
+        }
+    }
+
+    private fun drawClipped(canvas: Canvas, plot: RectF, s: ExportSnapshot) {
+        val clipped = s.frame.clipped
+        if (clipped.size < 2) return
+        val step = plot.width() / (clipped.size - 1)
+        var i = 0
+        while (i < clipped.size) {
+            if (!clipped[i]) { i++; continue }
+            var j = i
+            while (j + 1 < clipped.size && clipped[j + 1]) j++
+            val left = (plot.left + step * i - step / 2f).coerceAtLeast(plot.left)
+            val right = maxOf((plot.left + step * j + step / 2f).coerceAtMost(plot.right), left + 3f)
+            canvas.drawRect(left, plot.top, right, plot.bottom, clippedBandPaint)
+            canvas.drawRect(left, plot.top, right, plot.top + 8f, clippedStripPaint)
+            i = j + 1
+        }
+    }
+
+    private fun drawPeaks(
+        canvas: Canvas,
+        plot: RectF,
+        s: ExportSnapshot,
+        xOf: (Float) -> Float,
+        yOf: (Float) -> Float,
+        avoid: List<RectF>,
+    ) {
+        val placed = ArrayList<RectF>()
+        for ((peak, axis) in s.peakAxisValues()) {
+            if (peak.value.isNaN()) continue
+            val x = xOf(axis)
+            val y = yOf(peak.value)
+            canvas.drawLine(x, y, x, plot.bottom, peakLinePaint)
+            val label = "%.0f".format(axis)
+            val w = peakTextPaint.measureText(label) + 16f
+            val h = 40f
+            val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+            val top = (y - h - 8f).coerceAtLeast(plot.top)
+            val rect = RectF(left, top, left + w, top + h)
+            // Move below marker labels in the way.
+            while (true) {
+                val blocker = avoid.firstOrNull { RectF.intersects(it, rect) } ?: break
+                rect.offsetTo(left, blocker.bottom + 4f)
+            }
+            if (rect.bottom > plot.bottom || placed.any { RectF.intersects(it, rect) }) continue
+            placed.add(rect)
+            canvas.drawRoundRect(rect, 8f, 8f, labelBackgroundPaint)
+            canvas.drawText(label, rect.left + 8f, rect.top + 30f, peakTextPaint)
+        }
+    }
+
+    private fun markerLabel(s: ExportSnapshot, pixel: Float): String {
+        val unit = if (s.isCalibrated) " nm" else " px"
+        val position = (if (s.isCalibrated) "%.1f" else "%.0f").format(s.axisValue(pixel))
+        return position + unit + " · " + formatValue(s.frame.mode, s.valueAt(pixel))
+    }
+
+    /** Label boxes of the user markers along the top of the plot, stacked where they would overlap. */
+    private fun layoutMarkerLabels(plot: RectF, s: ExportSnapshot, xOf: (Float) -> Float): List<Pair<Float, RectF>> {
+        val placed = ArrayList<Pair<Float, RectF>>()
+        val h = 40f
+        for (pixel in s.markers) {
+            val x = xOf(s.axisValue(pixel))
+            val w = markerTextPaint.measureText(markerLabel(s, pixel)) + 16f
+            val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+            val rect = RectF(left, plot.top + 4f, left + w, plot.top + 4f + h)
+            while (placed.any { RectF.intersects(it.second, rect) } && rect.bottom + h < plot.bottom) rect.offset(0f, h + 6f)
+            placed.add(pixel to rect)
+        }
+        return placed
+    }
+
+    /** User markers: line, dot on the curve and "position · value" label. */
+    private fun drawMarkers(
+        canvas: Canvas,
+        plot: RectF,
+        s: ExportSnapshot,
+        xOf: (Float) -> Float,
+        yOf: (Float) -> Float,
+        labels: List<Pair<Float, RectF>>,
+    ) {
+        for ((pixel, _) in labels) {
+            val x = xOf(s.axisValue(pixel))
+            canvas.drawLine(x, plot.top, x, plot.bottom, markerLinePaint)
+            val value = s.valueAt(pixel)
+            if (!value.isNaN()) {
+                canvas.drawCircle(x, yOf(value), 10f, labelBackgroundPaint)
+                canvas.drawCircle(x, yOf(value), 7f, markerDotPaint)
+            }
+        }
+        for ((pixel, rect) in labels) {
+            canvas.drawRoundRect(rect, 8f, 8f, labelBackgroundPaint)
+            canvas.drawRoundRect(rect, 8f, 8f, markerFramePaint)
+            canvas.drawText(markerLabel(s, pixel), rect.left + 8f, rect.top + 30f, markerTextPaint)
+        }
+    }
+
+    private fun drawFooter(canvas: Canvas, plot: RectF, s: ExportSnapshot) {
+        val axisTitle = context.getString(if (s.isCalibrated) R.string.export_axis_nm else R.string.export_axis_px)
+        canvas.drawText(axisTitle, plot.centerX() - subtitlePaint.measureText(axisTitle) / 2f, plot.bottom + 84f, subtitlePaint)
+
+        val unit = if (s.isCalibrated) " nm" else " px"
+        val peaks = s.peakAxisValues().map { it.second }.sorted().joinToString(", ") { "%.1f".format(it) }
+        if (peaks.isNotEmpty()) {
+            val label = if (s.frame.mode == DisplayMode.Transmission) R.string.export_dips else R.string.export_peaks
+            canvas.drawText(context.getString(label, peaks + unit), 60f, plot.bottom + 128f, labelPaint)
+        }
+        if (s.frame.saturated) {
+            val text = context.getString(R.string.camera_saturated)
+            canvas.drawText(text, plot.right - warningPaint.measureText(text), plot.bottom + 128f, warningPaint)
+        }
+    }
+
+    private fun modeLabel(mode: DisplayMode): Int = when (mode) {
+        DisplayMode.Intensity -> R.string.mode_intensity
+        DisplayMode.Transmission -> R.string.mode_transmission
+        DisplayMode.Absorbance -> R.string.mode_absorbance
+    }
+
+    private companion object {
+        val BACKGROUND = Color.parseColor("#0D1117")
+        val NEUTRAL_TOP = Color.argb(140, 143, 163, 191)
+        val NEUTRAL_BOTTOM = Color.argb(30, 143, 163, 191)
+        val AMBER = Color.parseColor("#FFA726")
+        val CYAN = Color.parseColor("#4DD0E1")
+        val MARKER = MarkerColor.toArgb()
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E6EDF3"); textSize = 48f; typeface = Typeface.DEFAULT_BOLD
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#9AA7B8"); textSize = 30f }
+        val warningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER; textSize = 30f }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8592A3"); textSize = 28f }
+        val gridPaint = Paint().apply { color = Color.parseColor("#222B37"); strokeWidth = 2f }
+        val gridMajorPaint = Paint().apply { color = Color.parseColor("#2E3948"); strokeWidth = 2f }
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E6EDF3"); style = Paint.Style.STROKE; strokeWidth = 3f
+            strokeJoin = Paint.Join.ROUND
+        }
+        val referencePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = CYAN; style = Paint.Style.STROKE; strokeWidth = 3f
+            pathEffect = DashPathEffect(floatArrayOf(16f, 10f), 0f)
+        }
+        val peakLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AMBER; alpha = 140; strokeWidth = 2f; pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        }
+        val peakTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AMBER; textSize = 28f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val markerLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MARKER; alpha = 220; strokeWidth = 3f }
+        val markerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MARKER }
+        val markerFramePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MARKER; alpha = 150; style = Paint.Style.STROKE; strokeWidth = 2f
+        }
+        val markerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MARKER; textSize = 28f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 13, 17, 23) }
+        val clippedBandPaint = Paint().apply { color = Color.argb(46, 255, 82, 82) }
+        val clippedStripPaint = Paint().apply { color = Color.rgb(255, 82, 82) }
+    }
+}

@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "hu.ha8mz.usbspectrometer"
+    namespace = "hu.ha8mz.spectrumgarden"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -12,7 +12,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "hu.ha8mz.usbspectrometer"
+        applicationId = "hu.ha8mz.spectrumgarden"
         minSdk = 28
         targetSdk = 36
         versionCode = 1

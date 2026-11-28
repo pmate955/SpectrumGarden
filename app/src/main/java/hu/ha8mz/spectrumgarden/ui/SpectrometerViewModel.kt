@@ -1,0 +1,455 @@
+package hu.ha8mz.spectrumgarden.ui
+
+import android.app.Application
+import android.graphics.SurfaceTexture
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import hu.ha8mz.spectrumgarden.data.SettingsStore
+import hu.ha8mz.spectrumgarden.export.ExportResult
+import hu.ha8mz.spectrumgarden.export.ExportSnapshot
+import hu.ha8mz.spectrumgarden.export.SpectrumExporter
+import hu.ha8mz.spectrumgarden.spectrum.Calibration
+import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
+import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
+import hu.ha8mz.spectrumgarden.spectrum.StoredSpectrum
+import hu.ha8mz.spectrumgarden.spectrum.yScaleFor
+import hu.ha8mz.spectrumgarden.spectrum.FrameStats
+import hu.ha8mz.spectrumgarden.spectrum.ProcessingSettings
+import hu.ha8mz.spectrumgarden.spectrum.Roi
+import hu.ha8mz.spectrumgarden.spectrum.SpectrumFrame
+import hu.ha8mz.spectrumgarden.spectrum.SpectrumProcessor
+import hu.ha8mz.spectrumgarden.spectrum.displayToRaw
+import hu.ha8mz.spectrumgarden.spectrum.fitLinear
+import hu.ha8mz.spectrumgarden.usb.CameraSettings
+import hu.ha8mz.spectrumgarden.usb.CameraState
+import hu.ha8mz.spectrumgarden.usb.FrameListener
+import hu.ha8mz.spectrumgarden.usb.UvcCameraController
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+
+enum class ControlTab { Roi, Camera, Processing, Reference, Calibration }
+
+/** Runtime CAMERA permission; Android requires it for USB video class devices. */
+enum class CameraPermission { Unknown, Granted, Denied, PermanentlyDenied }
+
+/**
+ * An ongoing calibration: reference lines assigned so far, and the position (raw camera column)
+ * the user selected on the chart and has not yet assigned a wavelength to.
+ */
+/** One-off messages for the UI. */
+sealed interface UiEvent {
+    data class Exported(val result: ExportResult) : UiEvent
+    data class ExportFailed(val message: String) : UiEvent
+}
+
+data class CalibrationSession(
+    val points: List<CalibrationPoint> = emptyList(),
+    val selectedRawPixel: Float? = null,
+)
+
+data class SpectrometerUiState(
+    val camera: CameraState = CameraState.Idle,
+    val cameraPermission: CameraPermission = CameraPermission.Unknown,
+    val cameraSettings: CameraSettings = CameraSettings(),
+    val frameRate: Float = 0f,
+    /** Brightest pixel of the latest frame, 0..1 (1 = saturated). */
+    val peakLevel: Float = 0f,
+    /** Mirror the image horizontally (the spectrometer delivers short wavelengths on the right). */
+    val flipHorizontal: Boolean = true,
+    val roi: Roi = Roi(),
+    val processing: ProcessingSettings = ProcessingSettings(),
+    val selectedTab: ControlTab = ControlTab.Roi,
+    val calibration: Calibration? = null,
+    /** Non-null while calibration mode is open. */
+    val calibrationSession: CalibrationSession? = null,
+    val isExporting: Boolean = false,
+    val dark: StoredSpectrum? = null,
+    val reference: StoredSpectrum? = null,
+    val displayMode: DisplayMode = DisplayMode.Intensity,
+    /** Show the reference as a dashed curve in intensity mode. */
+    val showReferenceCurve: Boolean = true,
+    /** The live camera image can be hidden to give the chart more room. */
+    val previewVisible: Boolean = true,
+    /**
+     * Markers placed by the user, as raw camera columns (like calibration points), so they stay
+     * on the same spectral position when the ROI or the mirroring changes.
+     */
+    val markers: List<Float> = emptyList(),
+    /** Index in [markers] of the marker being dragged, if any. */
+    val draggedMarker: Int? = null,
+    /** The dragged marker is off the chart and will be removed when released. */
+    val draggedMarkerRemoving: Boolean = false,
+) {
+    val isStreaming: Boolean get() = camera is CameraState.Streaming
+    val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
+}
+
+class SpectrometerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val store = SettingsStore(application)
+    private val camera = UvcCameraController(application)
+    private val frameStats = FrameStats()
+    private val processor = SpectrumProcessor()
+    private val locateRequested = AtomicBoolean(false)
+    private val exporter = SpectrumExporter(application)
+
+    private val _events = Channel<UiEvent>(Channel.BUFFERED)
+    val events: Flow<UiEvent> = _events.receiveAsFlow()
+
+    private val _uiState = MutableStateFlow(
+        SpectrometerUiState(
+            cameraSettings = store.loadCamera(),
+            flipHorizontal = store.loadFlip(),
+            roi = store.loadRoi(),
+            processing = store.loadProcessing(),
+            previewVisible = store.loadPreviewVisible(),
+            dark = store.loadDark(),
+            reference = store.loadReference(),
+            calibration = store.loadCalibration(),
+            markers = store.loadMarkers(),
+        ),
+    )
+    val uiState: StateFlow<SpectrometerUiState> = _uiState.asStateFlow()
+
+    /** Latest spectrum; kept separate from [uiState] because it changes with every frame. */
+    private val _spectrum = MutableStateFlow<SpectrumFrame?>(null)
+    val spectrum: StateFlow<SpectrumFrame?> = _spectrum.asStateFlow()
+
+    private var visible = false
+
+    init {
+        _uiState.value.let {
+            processor.roi = it.roi
+            processor.flipHorizontal = it.flipHorizontal
+            processor.settings = it.processing
+            processor.dark = it.dark
+            processor.reference = it.reference
+        }
+        camera.frameListener = FrameListener { luma, width, height ->
+            frameStats.onFrame(luma, width, height)
+            if (locateRequested.getAndSet(false)) {
+                processor.locateBand(luma, width, height)?.let(::updateRoi)
+            }
+            _spectrum.value = processor.process(luma, width, height)
+        }
+        viewModelScope.launch {
+            camera.state.collect { state ->
+                if (state !is CameraState.Streaming) {
+                    frameStats.reset()
+                    _spectrum.value = null
+                }
+                _uiState.update { it.copy(camera = state) }
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(STATS_INTERVAL_MS)
+                if (_uiState.value.isStreaming) {
+                    val snapshot = frameStats.snapshot()
+                    _uiState.update { it.copy(frameRate = snapshot.fps, peakLevel = snapshot.peakLevel) }
+                }
+            }
+        }
+    }
+
+    fun onStart() {
+        visible = true
+        startCameraIfAllowed()
+    }
+
+    fun onStop() {
+        visible = false
+        camera.stop()
+    }
+
+    fun onCameraPermissionChanged(permission: CameraPermission) {
+        _uiState.update { it.copy(cameraPermission = permission) }
+        startCameraIfAllowed()
+    }
+
+    private fun startCameraIfAllowed() {
+        if (visible && _uiState.value.cameraPermission == CameraPermission.Granted) {
+            camera.start(_uiState.value.cameraSettings)
+        }
+    }
+
+    fun retryConnection() = camera.retry()
+
+    fun setPreviewTexture(texture: SurfaceTexture) = camera.setPreviewTexture(texture)
+
+    fun releasePreviewTexture(texture: SurfaceTexture) = camera.releasePreviewTexture(texture)
+
+    /** Leaving the calibration tab discards an unsaved calibration. */
+    fun selectTab(tab: ControlTab) = _uiState.update {
+        it.copy(
+            selectedTab = tab,
+            calibrationSession = if (tab == ControlTab.Calibration) it.calibrationSession else null,
+        )
+    }
+
+    fun setPreviewVisible(visible: Boolean) {
+        _uiState.update { it.copy(previewVisible = visible) }
+        store.savePreviewVisible(visible)
+    }
+
+    fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
+        val newSettings = transform(_uiState.value.cameraSettings)
+        _uiState.update { it.copy(cameraSettings = newSettings) }
+        camera.applySettings(newSettings)
+        store.saveCamera(newSettings)
+    }
+
+    /** Thread-safe: also called from the camera thread after an automatic band search. */
+    fun updateRoi(roi: Roi) {
+        val normalized = roi.normalized()
+        processor.roi = normalized
+        _uiState.update { it.copy(roi = normalized) }
+        store.saveRoi(normalized)
+    }
+
+    fun resetRoi() = updateRoi(Roi())
+
+    /** Finds the spectrum band in the next frame and moves the ROI onto it. */
+    fun locateBand() = locateRequested.set(true)
+
+    fun setFlip(flip: Boolean) {
+        val state = _uiState.value
+        // Keep the ROI on the same image region: mirror it along with the image.
+        val mirrored = state.roi.copy(startX = 1f - state.roi.endX, endX = 1f - state.roi.startX)
+        processor.flipHorizontal = flip
+        _uiState.update { it.copy(flipHorizontal = flip) }
+        store.saveFlip(flip)
+        updateRoi(mirrored)
+    }
+
+    fun updateProcessing(transform: (ProcessingSettings) -> ProcessingSettings) {
+        val newSettings = transform(_uiState.value.processing)
+        processor.settings = newSettings
+        _uiState.update { it.copy(processing = newSettings) }
+        store.saveProcessing(newSettings)
+    }
+
+    fun resetHistory() = processor.resetHistory()
+
+    // --- Dark frame & reference ----------------------------------------------------------------
+
+    private fun currentExposure(): Int? = _uiState.value.cameraSettings.takeUnless { it.autoExposure }?.exposure
+
+    /** Stores the current (time-averaged) spectrum as dark frame; take it with the light blocked. */
+    fun captureDark() {
+        val dark = processor.captureCurrent(currentExposure()) ?: return
+        processor.dark = dark
+        _uiState.update { it.copy(dark = dark) }
+        store.saveDark(dark)
+    }
+
+    fun clearDark() {
+        processor.dark = null
+        _uiState.update { it.copy(dark = null) }
+        store.saveDark(null)
+    }
+
+    /** Stores the current spectrum as reference (light source without the sample). */
+    fun captureReference() {
+        val reference = processor.captureCurrent(currentExposure()) ?: return
+        processor.reference = reference
+        _uiState.update { it.copy(reference = reference) }
+        store.saveReference(reference)
+    }
+
+    fun clearReference() {
+        processor.reference = null
+        processor.displayMode = DisplayMode.Intensity
+        _uiState.update { it.copy(reference = null, displayMode = DisplayMode.Intensity) }
+        store.saveReference(null)
+    }
+
+    fun setDisplayMode(mode: DisplayMode) {
+        processor.displayMode = mode
+        _uiState.update { it.copy(displayMode = mode) }
+    }
+
+    fun setShowReferenceCurve(show: Boolean) = _uiState.update { it.copy(showReferenceCurve = show) }
+
+    // --- Export --------------------------------------------------------------------------------
+
+    /** Saves the current spectrum as PNG + CSV. */
+    fun export() {
+        val state = _uiState.value
+        val frame = _spectrum.value ?: return
+        val info = (state.camera as? CameraState.Streaming)?.info ?: return
+        if (state.isExporting) return
+
+        val flip = state.flipHorizontal
+        val calibration = state.calibration?.takeIf {
+            state.calibrationSession == null && it.displayDispersion(flip, info.width) > 0f
+        }
+        val wavelengths = calibration?.let { cal ->
+            FloatArray(frame.values.size) { i -> cal.nmAtDisplay((frame.firstPixel + i).toFloat(), flip, info.width) }
+        }
+        val snapshot = ExportSnapshot(
+            timestamp = LocalDateTime.now(),
+            deviceName = info.deviceName,
+            imageWidth = info.width,
+            imageHeight = info.height,
+            streamFormat = info.format.name,
+            exposureMs = state.cameraSettings.takeUnless { it.autoExposure }?.let { it.exposure / 10f },
+            roi = state.roi.toPixels(info.width, info.height),
+            frame = frame,
+            markers = state.markers.map { displayToRaw(it, flip, info.width) }
+                .filter { it >= frame.firstPixel && it <= frame.lastPixel }
+                .sorted(),
+            wavelengths = wavelengths,
+            calibration = calibration,
+            dispersion = calibration?.displayDispersion(flip, info.width),
+            yScale = yScaleFor(frame.mode, frame.values, state.processing.autoScale),
+        )
+
+        _uiState.update { it.copy(isExporting = true) }
+        viewModelScope.launch {
+            try {
+                _events.send(UiEvent.Exported(exporter.export(snapshot)))
+            } catch (e: Exception) {
+                _events.send(UiEvent.ExportFailed(e.message ?: e.javaClass.simpleName))
+            } finally {
+                _uiState.update { it.copy(isExporting = false) }
+            }
+        }
+    }
+
+    // --- Markers -------------------------------------------------------------------------------
+
+    /** Snap tolerance (display pixels) of the current marker drag. */
+    private var markerDragTolerance = 0f
+
+    /**
+     * Long press on the chart at [displayPixel] (absolute display column): picks up the marker
+     * within [tolerance] pixels, or places a new one there (snapped to a detected peak).
+     * Returns false if nothing was picked up (no stream, or the marker limit is reached).
+     */
+    fun startMarkerDrag(displayPixel: Float, tolerance: Float): Boolean {
+        val state = _uiState.value
+        val width = state.imageWidth
+        if (width == 0) return false
+        markerDragTolerance = tolerance
+        val distances = state.markers.map { abs(displayToRaw(it, state.flipHorizontal, width) - displayPixel) }
+        val nearest = distances.indices.minByOrNull { distances[it] }?.takeIf { distances[it] <= tolerance }
+        if (nearest != null) {
+            _uiState.update { it.copy(draggedMarker = nearest, draggedMarkerRemoving = false) }
+            return true
+        }
+        if (state.markers.size >= MAX_MARKERS) return false
+        val raw = displayToRaw(snapToPeak(displayPixel, tolerance), state.flipHorizontal, width)
+        _uiState.update {
+            it.copy(markers = it.markers + raw, draggedMarker = it.markers.size, draggedMarkerRemoving = false)
+        }
+        return true
+    }
+
+    /** Moves the dragged marker under the finger; [outside]: the finger left the chart. */
+    fun moveMarker(displayPixel: Float, outside: Boolean) = _uiState.update { state ->
+        val index = state.draggedMarker ?: return@update state
+        if (state.imageWidth == 0) return@update state
+        val raw = displayToRaw(displayPixel, state.flipHorizontal, state.imageWidth)
+        state.copy(
+            markers = state.markers.toMutableList().also { it[index] = raw },
+            draggedMarkerRemoving = outside,
+        )
+    }
+
+    /** Drops the dragged marker: removed if released off the chart, else snapped to a near peak. */
+    fun endMarkerDrag() {
+        _uiState.update { state ->
+            val index = state.draggedMarker ?: return@update state
+            val markers = state.markers.toMutableList()
+            if (state.draggedMarkerRemoving || state.imageWidth == 0) {
+                markers.removeAt(index)
+            } else {
+                val width = state.imageWidth
+                val display = displayToRaw(markers[index], state.flipHorizontal, width)
+                markers[index] = displayToRaw(snapToPeak(display, markerDragTolerance), state.flipHorizontal, width)
+            }
+            state.copy(markers = markers, draggedMarker = null, draggedMarkerRemoving = false)
+        }
+        store.saveMarkers(_uiState.value.markers)
+    }
+
+    fun clearMarkers() {
+        _uiState.update { it.copy(markers = emptyList(), draggedMarker = null, draggedMarkerRemoving = false) }
+        store.saveMarkers(emptyList())
+    }
+
+    /** Sub-pixel position of the detected peak nearest to [displayPixel] within [tolerance], or [displayPixel]. */
+    private fun snapToPeak(displayPixel: Float, tolerance: Float): Float =
+        _spectrum.value?.peaks
+            ?.minByOrNull { abs(it.exactPosition - displayPixel) }
+            ?.takeIf { abs(it.exactPosition - displayPixel) <= tolerance }
+            ?.exactPosition
+            ?: displayPixel
+
+    // --- Calibration ---------------------------------------------------------------------------
+
+    fun startCalibration() = _uiState.update { it.copy(calibrationSession = CalibrationSession()) }
+
+    fun cancelCalibration() = _uiState.update { it.copy(calibrationSession = null) }
+
+    /**
+     * Selects the chart position the user tapped ([displayPixel], absolute display column).
+     * Snaps to the nearest detected peak within [tolerance] pixels, using its sub-pixel position.
+     */
+    fun selectCalibrationPosition(displayPixel: Float, tolerance: Float) {
+        val state = _uiState.value
+        if (state.calibrationSession == null || state.imageWidth == 0) return
+        val raw = displayToRaw(snapToPeak(displayPixel, tolerance), state.flipHorizontal, state.imageWidth)
+        _uiState.update { it.copy(calibrationSession = it.calibrationSession?.copy(selectedRawPixel = raw)) }
+    }
+
+    /** Assigns a wavelength to the selected position, replacing points at the same place or wavelength. */
+    fun assignCalibrationWavelength(nm: Float) = _uiState.update { state ->
+        val session = state.calibrationSession ?: return@update state
+        val raw = session.selectedRawPixel ?: return@update state
+        val points = session.points.filterNot { abs(it.rawPixel - raw) < 2f || abs(it.nm - nm) < 0.05f } +
+            CalibrationPoint(raw, nm)
+        state.copy(calibrationSession = CalibrationSession(points.sortedBy { it.nm }, selectedRawPixel = null))
+    }
+
+    fun removeCalibrationPoint(point: CalibrationPoint) = _uiState.update { state ->
+        val session = state.calibrationSession ?: return@update state
+        state.copy(calibrationSession = session.copy(points = session.points - point))
+    }
+
+    fun saveCalibration() {
+        val state = _uiState.value
+        val session = state.calibrationSession ?: return
+        if (state.imageWidth == 0 || fitLinear(session.points) == null) return
+        val calibration = Calibration(session.points, state.imageWidth)
+        store.saveCalibration(calibration)
+        _uiState.update { it.copy(calibration = calibration, calibrationSession = null) }
+    }
+
+    fun clearCalibration() {
+        store.saveCalibration(null)
+        _uiState.update { it.copy(calibration = null) }
+    }
+
+    override fun onCleared() {
+        camera.frameListener = null
+        camera.release()
+    }
+
+    private companion object {
+        const val STATS_INTERVAL_MS = 500L
+        const val MAX_MARKERS = 12
+    }
+}
