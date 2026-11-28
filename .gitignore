@@ -20,3 +20,7 @@ local.properties
 /libausbc-3.3.3-sources.jar
 /tmp_libausbc/
 /theremino_sample.jpg
+
+# Signing keys must never be committed
+*.jks
+*.keystore

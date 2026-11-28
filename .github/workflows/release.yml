@@ -1,0 +1,93 @@
+# Builds a signed APK and AAB when a version tag (v1.2.3) is pushed, and attaches them to a
+# GitHub release. The AAB is signed with the upload key, so it can be uploaded to Google Play.
+#
+# Required repository secrets (Settings › Secrets and variables › Actions):
+#   KEYSTORE_FILE      the upload keystore, base64 encoded
+#   KEYSTORE_PASSWORD  keystore password
+#   KEY_ALIAS          key alias in the keystore
+#   KEY_PASSWORD       key password
+# (The same names as in the BelkaRx repository, which uses the same upload key.)
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag '$tag' is not of the form v<major>.<minor>.<patch> (e.g. v1.2.3)"
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}; patch=${BASH_REMATCH[3]}
+          if (( minor > 99 || patch > 99 )); then
+            echo "::error::Minor and patch must be at most 99 (version code is major*10000 + minor*100 + patch)"
+            exit 1
+          fi
+          echo "name=${major}.${minor}.${patch}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( major * 10000 + minor * 100 + patch ))" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
+        run: |
+          if [ -z "$KEYSTORE_FILE" ]; then
+            echo "::error::KEYSTORE_FILE secret is missing; refusing to publish an unsigned build"
+            exit 1
+          fi
+          echo "$KEYSTORE_FILE" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: ./gradlew --no-daemon testReleaseUnitTest
+
+      - name: Build signed APK and AAB
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: >
+          ./gradlew --no-daemon assembleRelease bundleRelease
+          -PversionName=${{ steps.version.outputs.name }}
+          -PversionCode=${{ steps.version.outputs.code }}
+
+      - name: Verify signatures and collect outputs
+        run: |
+          name="SpectrumGarden-${{ steps.version.outputs.name }}"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/$name.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/$name.aab"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          "$apksigner" verify --print-certs "dist/$name.apk"
+          jarsigner -verify "dist/$name.aab" | tail -n 1
+          rm -f "$RUNNER_TEMP/upload.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpectrumGarden-${{ steps.version.outputs.name }}
+          path: dist/*
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: SpectrumGarden ${{ steps.version.outputs.name }}
+          files: dist/*
+          generate_release_notes: true
