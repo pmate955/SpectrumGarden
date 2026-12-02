@@ -275,7 +275,8 @@ fun SpectrumChart(
     }
 }
 
-private val PLOT_PADDING = 4.dp
+/** Horizontal inset of the plot area inside the chart; other views aligned with the plot use it too. */
+internal val PLOT_PADDING = 4.dp
 
 private class PlotArea(
     val left: Float,

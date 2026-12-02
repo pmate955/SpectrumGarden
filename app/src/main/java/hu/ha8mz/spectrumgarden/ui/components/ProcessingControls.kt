@@ -56,6 +56,9 @@ fun ProcessingControls(
         SwitchRow(stringResource(R.string.processing_show_peaks), settings.showPeaks) { checked ->
             onSettingsChange { it.copy(showPeaks = checked) }
         }
+        SwitchRow(stringResource(R.string.processing_normalize_band), settings.normalizeBand) { checked ->
+            onSettingsChange { it.copy(normalizeBand = checked) }
+        }
         OutlinedButton(onClick = onResetHistory) { Text(stringResource(R.string.processing_reset)) }
     }
 }

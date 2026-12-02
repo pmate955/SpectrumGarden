@@ -1,5 +1,6 @@
 package hu.ha8mz.spectrumgarden.export
 
+import android.graphics.Bitmap
 import hu.ha8mz.spectrumgarden.spectrum.Calibration
 import hu.ha8mz.spectrumgarden.spectrum.Peak
 import hu.ha8mz.spectrumgarden.spectrum.RoiPixels
@@ -28,6 +29,9 @@ class ExportSnapshot(
     val yScale: YScale,
     /** User markers within the spectrum, as absolute display columns, left to right. */
     val markers: List<Float> = emptyList(),
+    /** The colorized camera band (a private copy); column `c` is display column [colorBandFirstPixel] + c. */
+    val colorBand: Bitmap? = null,
+    val colorBandFirstPixel: Int = 0,
 ) {
     val isCalibrated: Boolean get() = wavelengths != null
 

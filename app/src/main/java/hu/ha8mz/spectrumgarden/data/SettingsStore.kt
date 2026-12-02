@@ -65,6 +65,7 @@ class SettingsStore(context: Context) {
             filter = prefs.getInt("filter", d.filter),
             autoScale = prefs.getBoolean("auto_scale", d.autoScale),
             showPeaks = prefs.getBoolean("show_peaks", d.showPeaks),
+            normalizeBand = prefs.getBoolean("normalize_band", d.normalizeBand),
         )
     }
 
@@ -74,6 +75,7 @@ class SettingsStore(context: Context) {
         putInt("filter", s.filter)
         putBoolean("auto_scale", s.autoScale)
         putBoolean("show_peaks", s.showPeaks)
+        putBoolean("normalize_band", s.normalizeBand)
     }
 
     fun loadDark(): StoredSpectrum? = loadSpectrum("dark")

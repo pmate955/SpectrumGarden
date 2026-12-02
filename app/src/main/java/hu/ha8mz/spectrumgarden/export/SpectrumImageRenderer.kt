@@ -34,7 +34,10 @@ class SpectrumImageRenderer(private val context: Context) {
 
         drawHeader(canvas, s)
 
-        val plot = RectF(150f, 200f, width - 60f, height - 150f)
+        val band = s.colorBand
+        // The color band goes below the x labels; the plot gets shorter to make room.
+        val bandSpace = if (band != null) BAND_SPACE else 0f
+        val plot = RectF(150f, 200f, width - 60f, height - 150f - bandSpace)
         val xStart = s.axisValue(s.frame.firstPixel.toFloat())
         val xEnd = s.axisValue(s.frame.lastPixel.toFloat())
         val yMax = s.yScale.max.coerceAtLeast(1e-6f)
@@ -51,7 +54,8 @@ class SpectrumImageRenderer(private val context: Context) {
         val markerLabels = layoutMarkerLabels(plot, s, ::xOf)
         drawPeaks(canvas, plot, s, ::xOf, ::yOf, avoid = markerLabels.map { it.second })
         drawMarkers(canvas, plot, s, ::xOf, ::yOf, markerLabels)
-        drawFooter(canvas, plot, s)
+        if (band != null) drawColorBand(canvas, plot, s, band)
+        drawFooter(canvas, plot, s, offset = bandSpace)
         return bitmap
     }
 
@@ -262,19 +266,38 @@ class SpectrumImageRenderer(private val context: Context) {
         }
     }
 
-    private fun drawFooter(canvas: Canvas, plot: RectF, s: ExportSnapshot) {
+    /** The colorized camera band, each column under its place on the x axis. */
+    private fun drawColorBand(canvas: Canvas, plot: RectF, s: ExportSnapshot, band: Bitmap) {
+        val last = s.frame.values.lastIndex
+        if (last < 1) return
+        fun xOfPixel(p: Float) = plot.left + (p - s.frame.firstPixel) / last * plot.width()
+        val top = plot.bottom + BAND_TOP
+        val dst = RectF(
+            xOfPixel(s.colorBandFirstPixel - 0.5f),
+            top,
+            xOfPixel(s.colorBandFirstPixel + band.width - 0.5f),
+            top + BAND_HEIGHT,
+        )
+        canvas.save()
+        canvas.clipRect(plot.left, top, plot.right, top + BAND_HEIGHT)
+        canvas.drawRect(plot.left, top, plot.right, top + BAND_HEIGHT, bandBackgroundPaint)
+        canvas.drawBitmap(band, null, dst, bandPaint)
+        canvas.restore()
+    }
+
+    private fun drawFooter(canvas: Canvas, plot: RectF, s: ExportSnapshot, offset: Float) {
         val axisTitle = context.getString(if (s.isCalibrated) R.string.export_axis_nm else R.string.export_axis_px)
-        canvas.drawText(axisTitle, plot.centerX() - subtitlePaint.measureText(axisTitle) / 2f, plot.bottom + 84f, subtitlePaint)
+        canvas.drawText(axisTitle, plot.centerX() - subtitlePaint.measureText(axisTitle) / 2f, plot.bottom + offset + 84f, subtitlePaint)
 
         val unit = if (s.isCalibrated) " nm" else " px"
         val peaks = s.peakAxisValues().map { it.second }.sorted().joinToString(", ") { "%.1f".format(it) }
         if (peaks.isNotEmpty()) {
             val label = if (s.frame.mode == DisplayMode.Transmission) R.string.export_dips else R.string.export_peaks
-            canvas.drawText(context.getString(label, peaks + unit), 60f, plot.bottom + 128f, labelPaint)
+            canvas.drawText(context.getString(label, peaks + unit), 60f, plot.bottom + offset + 128f, labelPaint)
         }
         if (s.frame.saturated) {
             val text = context.getString(R.string.camera_saturated)
-            canvas.drawText(text, plot.right - warningPaint.measureText(text), plot.bottom + 128f, warningPaint)
+            canvas.drawText(text, plot.right - warningPaint.measureText(text), plot.bottom + offset + 128f, warningPaint)
         }
     }
 
@@ -286,6 +309,11 @@ class SpectrumImageRenderer(private val context: Context) {
 
     private companion object {
         val BACKGROUND = Color.parseColor("#0D1117")
+
+        /** Color band: distance from the plot bottom (below the x labels), height, and the room it takes. */
+        const val BAND_TOP = 52f
+        const val BAND_HEIGHT = 90f
+        const val BAND_SPACE = BAND_TOP + BAND_HEIGHT - 30f
         val NEUTRAL_TOP = Color.argb(140, 143, 163, 191)
         val NEUTRAL_BOTTOM = Color.argb(30, 143, 163, 191)
         val AMBER = Color.parseColor("#FFA726")
@@ -325,5 +353,7 @@ class SpectrumImageRenderer(private val context: Context) {
         val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 13, 17, 23) }
         val clippedBandPaint = Paint().apply { color = Color.argb(46, 255, 82, 82) }
         val clippedStripPaint = Paint().apply { color = Color.rgb(255, 82, 82) }
+        val bandPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val bandBackgroundPaint = Paint().apply { color = Color.BLACK }
     }
 }

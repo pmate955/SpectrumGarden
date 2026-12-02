@@ -81,6 +81,7 @@ import hu.ha8mz.spectrumgarden.spectrum.yScaleFor
 import hu.ha8mz.spectrumgarden.ui.components.CalibrationPanel
 import hu.ha8mz.spectrumgarden.ui.components.CameraControls
 import hu.ha8mz.spectrumgarden.ui.components.CameraPreviewPane
+import hu.ha8mz.spectrumgarden.ui.components.ColorBandStrip
 import hu.ha8mz.spectrumgarden.ui.components.ChartZoom
 import hu.ha8mz.spectrumgarden.ui.components.ControlPlaceholder
 import hu.ha8mz.spectrumgarden.ui.components.LineMarker
@@ -219,6 +220,7 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
     SpectrometerScreenContent(
         state = state,
         spectrum = viewModel.spectrum,
+        colorBand = viewModel.colorBand,
         snackbarHostState = snackbarHostState,
         actions = ScreenActions(
             onOpenSheet = viewModel::openSheet,
@@ -270,6 +272,7 @@ private fun SpectrometerScreenContent(
     state: SpectrometerUiState,
     spectrum: StateFlow<SpectrumFrame?>,
     actions: ScreenActions,
+    colorBand: StateFlow<ColorBand?> = MutableStateFlow(null),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val axis = chartAxis(state)
@@ -286,9 +289,9 @@ private fun SpectrometerScreenContent(
                 .padding(innerPadding),
         ) {
             if (maxWidth > maxHeight) {
-                LandscapeLayout(state, spectrum, axis, zoom, actions)
+                LandscapeLayout(state, spectrum, colorBand, axis, zoom, actions)
             } else {
-                PortraitLayout(state, spectrum, axis, zoom, actions)
+                PortraitLayout(state, spectrum, colorBand, axis, zoom, actions)
             }
         }
     }
@@ -298,6 +301,7 @@ private fun SpectrometerScreenContent(
 private fun PortraitLayout(
     state: SpectrometerUiState,
     spectrum: StateFlow<SpectrumFrame?>,
+    colorBand: StateFlow<ColorBand?>,
     axis: ChartAxis,
     zoom: ChartZoom,
     actions: ScreenActions,
@@ -307,6 +311,7 @@ private fun PortraitLayout(
         CameraPane(state, actions, Modifier.padding(horizontal = 16.dp))
         SpectrumArea(
             spectrumFlow = spectrum,
+            colorBandFlow = colorBand,
             state = state,
             axis = axis,
             zoom = zoom,
@@ -340,6 +345,7 @@ private fun PortraitLayout(
 private fun LandscapeLayout(
     state: SpectrometerUiState,
     spectrum: StateFlow<SpectrumFrame?>,
+    colorBand: StateFlow<ColorBand?>,
     axis: ChartAxis,
     zoom: ChartZoom,
     actions: ScreenActions,
@@ -362,6 +368,7 @@ private fun LandscapeLayout(
             }
             SpectrumArea(
                 spectrumFlow = spectrum,
+                colorBandFlow = colorBand,
                 state = state,
                 axis = axis,
                 zoom = zoom,
@@ -576,6 +583,7 @@ private fun Controls(tab: ControlTab, state: SpectrometerUiState, actions: Scree
 @Composable
 private fun SpectrumArea(
     spectrumFlow: StateFlow<SpectrumFrame?>,
+    colorBandFlow: StateFlow<ColorBand?>,
     state: SpectrometerUiState,
     axis: ChartAxis,
     zoom: ChartZoom,
@@ -645,9 +653,26 @@ private fun SpectrumArea(
                 .weight(1f)
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp),
         )
+        // The camera band in wavelength colors, column by column under the chart.
+        val band by colorBandFlow.collectAsStateWithLifecycle()
+        val currentBand = band
+        if (current != null && currentBand != null && axis.calibrated) {
+            ColorBandStrip(
+                band = currentBand,
+                firstPixel = current.firstPixel,
+                lastPixel = current.lastPixel,
+                zoom = zoom,
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 4.dp)
+                    .height(COLOR_BAND_HEIGHT),
+            )
+        }
         StatusLine(current, state, axis.calibrated)
     }
 }
+
+private val COLOR_BAND_HEIGHT = 40.dp
 
 /** One quiet line: calibration and processing state on the left, exposure and frame rate on the right. */
 @Composable

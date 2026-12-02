@@ -54,6 +54,7 @@
     <string name="processing_filter">Filter</string>
     <string name="processing_auto_scale">Auto scale</string>
     <string name="processing_show_peaks">Show peaks</string>
+    <string name="processing_normalize_band">Band brightness follows the chart</string>
     <string name="processing_reset">Reset averaging</string>
 
     <string name="calibration_title">Calibrate</string>

@@ -1,6 +1,7 @@
 package hu.ha8mz.spectrumgarden.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import hu.ha8mz.spectrumgarden.export.ExportSnapshot
 import hu.ha8mz.spectrumgarden.export.SpectrumExporter
 import hu.ha8mz.spectrumgarden.spectrum.Calibration
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
+import hu.ha8mz.spectrumgarden.spectrum.ColorBandRenderer
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
 import hu.ha8mz.spectrumgarden.spectrum.StoredSpectrum
 import hu.ha8mz.spectrumgarden.spectrum.yScaleFor
@@ -99,6 +101,12 @@ data class SpectrometerUiState(
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
 }
 
+/**
+ * The camera image around the ROI, colorized by the calibrated wavelengths.
+ * Column `i` of [bitmap] is display column [firstPixel] + i.
+ */
+class ColorBand(val bitmap: Bitmap, val firstPixel: Int)
+
 class SpectrometerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = SettingsStore(application)
@@ -130,6 +138,20 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     private val _spectrum = MutableStateFlow<SpectrumFrame?>(null)
     val spectrum: StateFlow<SpectrumFrame?> = _spectrum.asStateFlow()
 
+    /** Colorized camera band; null while uncalibrated (or calibrating). */
+    private val _colorBand = MutableStateFlow<ColorBand?>(null)
+    val colorBand: StateFlow<ColorBand?> = _colorBand.asStateFlow()
+
+    private val colorBandRenderer = ColorBandRenderer()
+    private var colorBandPixels = IntArray(0)
+
+    /**
+     * Bitmaps are reused in rotation so that a new one is not allocated for every frame; with
+     * three of them the one being filled is never the one on screen.
+     */
+    private val colorBandBitmaps = arrayOfNulls<Bitmap>(COLOR_BAND_BUFFERS)
+    private var colorBandIndex = 0
+
     private var visible = false
 
     init {
@@ -145,13 +167,16 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             if (locateRequested.getAndSet(false)) {
                 processor.locateBand(luma, width, height)?.let(::updateRoi)
             }
-            _spectrum.value = processor.process(luma, width, height)
+            val frame = processor.process(luma, width, height)
+            _spectrum.value = frame
+            _colorBand.value = renderColorBand(luma, width, height, frame)
         }
         viewModelScope.launch {
             camera.state.collect { state ->
                 if (state !is CameraState.Streaming) {
                     frameStats.reset()
                     _spectrum.value = null
+                    _colorBand.value = null
                 }
                 _uiState.update { it.copy(camera = state) }
             }
@@ -165,6 +190,42 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
         }
+    }
+
+    /** The calibration as the chart applies it: saved, not calibrating, direction matching the mirroring. */
+    private fun activeCalibration(state: SpectrometerUiState, width: Int): Calibration? =
+        state.calibration?.takeIf {
+            state.calibrationSession == null && width > 0 && it.displayDispersion(state.flipHorizontal, width) > 0f
+        }
+
+    /** Called on the camera thread. */
+    private fun renderColorBand(luma: java.nio.ByteBuffer, width: Int, height: Int, frame: SpectrumFrame?): ColorBand? {
+        val state = _uiState.value
+        val calibration = activeCalibration(state, width) ?: return null
+        if (frame == null || width < 4 || height < 1 || luma.limit() < width * height) return null
+        val roi = processor.roi
+        val (w, h) = colorBandRenderer.outputSize(roi, width, height)
+        if (colorBandPixels.size < w * h) colorBandPixels = IntArray(w * h)
+
+        // Scaled like the curve: its highest point (time averaged, dark subtracted) is full
+        // brightness, whatever percentage of the sensor range it reaches.
+        var gain = 1f
+        var offset: FloatArray? = null
+        if (state.processing.normalizeBand) {
+            var peak = 0f
+            for (v in frame.intensity) if (!v.isNaN() && v > peak) peak = v
+            gain = 255f / peak.coerceAtLeast(MIN_BAND_PEAK)
+            if (frame.darkApplied) offset = processor.dark?.values
+        }
+        val firstPixel = colorBandRenderer.render(
+            luma, width, height, roi, state.flipHorizontal, calibration, colorBandPixels, gain, offset,
+        )
+
+        colorBandIndex = (colorBandIndex + 1) % COLOR_BAND_BUFFERS
+        val bitmap = colorBandBitmaps[colorBandIndex]?.takeIf { it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { colorBandBitmaps[colorBandIndex] = it }
+        bitmap.setPixels(colorBandPixels, 0, w, 0, 0, w, h)
+        return ColorBand(bitmap, firstPixel)
     }
 
     fun onStart() {
@@ -293,12 +354,11 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         if (state.isExporting) return
 
         val flip = state.flipHorizontal
-        val calibration = state.calibration?.takeIf {
-            state.calibrationSession == null && it.displayDispersion(flip, info.width) > 0f
-        }
+        val calibration = activeCalibration(state, info.width)
         val wavelengths = calibration?.let { cal ->
             FloatArray(frame.values.size) { i -> cal.nmAtDisplay((frame.firstPixel + i).toFloat(), flip, info.width) }
         }
+        val band = _colorBand.value?.takeIf { calibration != null }
         val snapshot = ExportSnapshot(
             timestamp = LocalDateTime.now(),
             deviceName = info.deviceName,
@@ -315,6 +375,9 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             calibration = calibration,
             dispersion = calibration?.displayDispersion(flip, info.width),
             yScale = yScaleFor(frame.mode, frame.values, state.processing.autoScale),
+            // A copy: the live bitmaps are refilled by the camera thread.
+            colorBand = band?.bitmap?.copy(Bitmap.Config.ARGB_8888, false),
+            colorBandFirstPixel = band?.firstPixel ?: 0,
         )
 
         _uiState.update { it.copy(isExporting = true) }
@@ -451,6 +514,10 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     private companion object {
         const val STATS_INTERVAL_MS = 500L
+        const val COLOR_BAND_BUFFERS = 3
+
+        /** Peaks below this (of 255) are not stretched further, so darkness does not become noise. */
+        const val MIN_BAND_PEAK = 8f
         const val MAX_MARKERS = 12
     }
 }
