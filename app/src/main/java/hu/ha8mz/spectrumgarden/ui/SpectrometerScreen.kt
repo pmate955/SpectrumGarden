@@ -60,6 +60,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -120,6 +121,7 @@ private class ScreenActions(
     val onPreviewTexture: (SurfaceTexture) -> Unit = {},
     val onPreviewTextureDestroyed: (SurfaceTexture) -> Unit = {},
     val onPreviewVisibleChange: (Boolean) -> Unit = {},
+    val onSheetHeightChange: (Float) -> Unit = {},
     val onPreviewExpandedChange: (Boolean) -> Unit = {},
     val onCameraSettingsChange: ((CameraSettings) -> CameraSettings) -> Unit = {},
     val onRequestCameraPermission: () -> Unit = {},
@@ -229,6 +231,7 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onPreviewTexture = viewModel::setPreviewTexture,
             onPreviewTextureDestroyed = viewModel::releasePreviewTexture,
             onPreviewVisibleChange = viewModel::setPreviewVisible,
+            onSheetHeightChange = viewModel::setSheetHeight,
             onPreviewExpandedChange = viewModel::setPreviewExpanded,
             onCameraSettingsChange = viewModel::updateCameraSettings,
             onRequestCameraPermission = {
@@ -291,7 +294,7 @@ private fun SpectrometerScreenContent(
             if (maxWidth > maxHeight) {
                 LandscapeLayout(state, spectrum, colorBand, axis, zoom, actions)
             } else {
-                PortraitLayout(state, spectrum, colorBand, axis, zoom, actions)
+                PortraitLayout(state, spectrum, colorBand, axis, zoom, actions, availableHeight = maxHeight)
             }
         }
     }
@@ -305,7 +308,14 @@ private fun PortraitLayout(
     axis: ChartAxis,
     zoom: ChartZoom,
     actions: ScreenActions,
+    availableHeight: Dp,
 ) {
+    // Sheet height in dp, set by dragging its handle (saved); while dragging, the unclamped value.
+    val sheetHeight = state.sheetHeight ?: SHEET_DEFAULT_HEIGHT
+    var dragHeight by remember { mutableStateOf<Float?>(null) }
+    val maxSheetHeight = (availableHeight.value - SHEET_KEEP_FREE).coerceAtLeast(SHEET_MIN_HEIGHT)
+    val shownSheetHeight = (dragHeight ?: sheetHeight).coerceIn(SHEET_MIN_HEIGHT, maxSheetHeight)
+
     Column(Modifier.fillMaxSize()) {
         TopBar(state, zoom, actions)
         CameraPane(state, actions, Modifier.padding(horizontal = 16.dp))
@@ -334,12 +344,31 @@ private fun PortraitLayout(
                 side = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp),
+                    .height(shownSheetHeight.dp),
+                onResize = { delta -> dragHeight = (dragHeight ?: shownSheetHeight) + delta },
+                onResizeEnd = {
+                    val h = dragHeight
+                    dragHeight = null
+                    if (h != null) {
+                        // Pulled well below the minimum: close, keeping the previous height for next time.
+                        if (h < SHEET_MIN_HEIGHT - SHEET_CLOSE_DISTANCE) {
+                            actions.onOpenSheet(null)
+                        } else {
+                            actions.onSheetHeightChange(h.coerceIn(SHEET_MIN_HEIGHT, maxSheetHeight))
+                        }
+                    }
+                },
             ) { tab -> Controls(tab, state, actions) }
             else -> ToolBar(onTool = { tool -> onTool(tool, state, actions) })
         }
     }
 }
+
+/** Bottom sheet heights (dp): default, minimum, room kept for the top bar, camera and chart, and how far below the minimum a drag closes it. */
+private const val SHEET_DEFAULT_HEIGHT = 340f
+private const val SHEET_MIN_HEIGHT = 160f
+private const val SHEET_KEEP_FREE = 260f
+private const val SHEET_CLOSE_DISTANCE = 64f
 
 @Composable
 private fun LandscapeLayout(

@@ -85,6 +85,8 @@ data class SpectrometerUiState(
     val showReferenceCurve: Boolean = true,
     /** The live camera image can be hidden to give the chart more room. */
     val previewVisible: Boolean = true,
+    /** Height of the portrait settings sheet in dp (set by dragging its handle); null: default. */
+    val sheetHeight: Float? = null,
     /** The camera image is shown full size (16:9, ROI editable) instead of as a strip around the ROI. */
     val previewExpanded: Boolean = false,
     /**
@@ -126,6 +128,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             roi = store.loadRoi(),
             processing = store.loadProcessing(),
             previewVisible = store.loadPreviewVisible(),
+            sheetHeight = store.loadSheetHeight(),
             dark = store.loadDark(),
             reference = store.loadReference(),
             calibration = store.loadCalibration(),
@@ -261,6 +264,11 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     fun setPreviewVisible(visible: Boolean) {
         _uiState.update { it.copy(previewVisible = visible) }
         store.savePreviewVisible(visible)
+    }
+
+    fun setSheetHeight(dp: Float) {
+        _uiState.update { it.copy(sheetHeight = dp) }
+        store.saveSheetHeight(dp)
     }
 
     fun setPreviewExpanded(expanded: Boolean) = _uiState.update { it.copy(previewExpanded = expanded) }

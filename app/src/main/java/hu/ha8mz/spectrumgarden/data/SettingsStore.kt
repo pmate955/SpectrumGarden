@@ -53,6 +53,11 @@ class SettingsStore(context: Context) {
 
     fun savePreviewVisible(visible: Boolean) = prefs.edit { putBoolean("preview_visible", visible) }
 
+    /** Height of the portrait settings sheet in dp, or null if never resized. */
+    fun loadSheetHeight(): Float? = prefs.getFloat("sheet_height", -1f).takeIf { it > 0f }
+
+    fun saveSheetHeight(dp: Float) = prefs.edit { putFloat("sheet_height", dp) }
+
     fun loadFlip(): Boolean = prefs.getBoolean("flip_horizontal", true)
 
     fun saveFlip(flip: Boolean) = prefs.edit { putBoolean("flip_horizontal", flip) }

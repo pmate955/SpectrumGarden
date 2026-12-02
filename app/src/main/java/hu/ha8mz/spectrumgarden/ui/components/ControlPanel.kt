@@ -3,6 +3,9 @@ package hu.ha8mz.spectrumgarden.ui.components
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -40,6 +45,10 @@ import hu.ha8mz.spectrumgarden.ui.ControlTab
  * As a bottom sheet ([side] false) its top row repeats the tool bar's buttons, so switching
  * sections works the same as opening them.
  * As a side sheet (landscape, the rail stays visible next to it) it has a title and a close button.
+ *
+ * @param onResize bottom sheet: the handle was dragged; the argument is the height change in dp
+ *   (positive = taller)
+ * @param onResizeEnd bottom sheet: the handle was released
  */
 @Composable
 fun SettingsSheet(
@@ -48,8 +57,12 @@ fun SettingsSheet(
     onClose: () -> Unit,
     side: Boolean,
     modifier: Modifier = Modifier,
+    onResize: (deltaDp: Float) -> Unit = {},
+    onResizeEnd: () -> Unit = {},
     content: @Composable (ControlTab) -> Unit,
 ) {
+    val density = LocalDensity.current.density
+    val dragState = rememberDraggableState { deltaPx -> onResize(-deltaPx / density) }
     Surface(
         modifier = modifier,
         shape = if (side) RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp) else RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
@@ -57,13 +70,20 @@ fun SettingsSheet(
     ) {
         Column {
             if (!side) {
+                // The handle: drag it to resize the sheet. The touch area spans the full width.
                 Box(
                     Modifier
-                        .padding(top = 8.dp)
-                        .size(width = 32.dp, height = 4.dp)
-                        .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
-                        .align(Alignment.CenterHorizontally),
-                )
+                        .fillMaxWidth()
+                        .height(HANDLE_AREA_HEIGHT)
+                        .draggable(dragState, Orientation.Vertical, onDragStopped = { onResizeEnd() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 32.dp, height = 4.dp)
+                            .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp)),
+                    )
+                }
             }
             if (side) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 4.dp)) {
@@ -101,6 +121,8 @@ fun SettingsSheet(
         }
     }
 }
+
+private val HANDLE_AREA_HEIGHT = 20.dp
 
 /** What the tool bar / rail buttons do: open a settings section, or start calibrating. */
 sealed interface Tool {
