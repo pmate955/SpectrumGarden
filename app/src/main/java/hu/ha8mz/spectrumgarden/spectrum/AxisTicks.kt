@@ -25,4 +25,5 @@ fun isMultipleOf(x: Float, step: Float): Boolean {
     return abs(q - q.roundToLong()) < 1e-3
 }
 
-fun formatTick(x: Float): String = if (x == floor(x)) x.toLong().toString() else "%.1f".format(x)
+fun formatTick(x: Float): String =
+    if (abs(x - x.roundToLong()) < 1e-4f) x.roundToLong().toString() else "%.1f".format(x)

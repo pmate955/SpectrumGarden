@@ -9,19 +9,21 @@ class YScale(val max: Float, val ticks: List<Pair<Float, String>>)
  * Scale for [mode]. Intensity is shown in % of sensor full scale (255), transmission in %,
  * absorbance in absorbance units. [autoScale] fits the scale to the data.
  */
-fun yScaleFor(mode: DisplayMode, values: FloatArray?, autoScale: Boolean): YScale {
+fun yScaleFor(mode: DisplayMode, values: FloatArray?, autoScale: Boolean, yZoom: Float = 1f): YScale {
     val dataMax = values?.filter { !it.isNaN() }?.maxOrNull() ?: 0f
+    // Manual vertical stretch (only without auto scale): the top of the axis comes down.
+    val z = if (autoScale) 1f else yZoom.coerceAtLeast(1f)
     return when (mode) {
         DisplayMode.Intensity -> {
-            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else 255f
+            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else 255f / z
             percentTicks(max, fullScale = 255f)
         }
         DisplayMode.Transmission -> {
-            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else 1.25f
+            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else 1.25f / z
             percentTicks(max, fullScale = 1f)
         }
         DisplayMode.Absorbance -> {
-            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else maxOf(1f, dataMax * 1.1f)
+            val max = if (autoScale && dataMax > 0f) dataMax * 1.1f else maxOf(1f, dataMax * 1.1f) / z
             val step = niceStep(max / 4f)
             val ticks = (0..ceil(max / step).toInt()).map { it * step }.filter { it <= max * 1.0001f }
             YScale(max, ticks.map { it to "%.2f".format(it).trimEnd('0').trimEnd('.', ',') })
@@ -31,10 +33,11 @@ fun yScaleFor(mode: DisplayMode, values: FloatArray?, autoScale: Boolean): YScal
 
 private fun percentTicks(max: Float, fullScale: Float): YScale {
     val maxPercent = max / fullScale * 100f
-    val step = niceStep(maxPercent / 4f).coerceAtLeast(1f)
-    val ticks = generateSequence(0f) { it + step }.takeWhile { it <= maxPercent * 1.0001f }
+    val step = niceStep(maxPercent / 4f).coerceAtLeast(0.1f)
+    // Multiples of the step (not a running sum, which drifts with fractional steps).
+    val ticks = (0..(maxPercent / step + 1e-3f).toInt())
+        .map { it * step }
         .map { it / 100f * fullScale to "${formatTick(it)} %" }
-        .toList()
     return YScale(max, ticks)
 }
 

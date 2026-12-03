@@ -3,7 +3,8 @@ package hu.ha8mz.spectrumgarden.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -24,7 +25,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -86,8 +89,9 @@ class MarkerDragCallbacks(
 )
 
 /**
- * Horizontal zoom of a chart, as the visible fraction [start]..[end] of the full x range, so it
- * stays valid while the data updates.
+ * Zoom of a chart. Horizontally the visible fraction [start]..[end] of the full x range, so it
+ * stays valid while the data updates; vertically a stretch factor [yZoom] (≥ 1) that brings the
+ * top of the y axis down while zero stays at the bottom.
  */
 @Stable
 class ChartZoom {
@@ -95,12 +99,24 @@ class ChartZoom {
         private set
     var end by mutableFloatStateOf(1f)
         private set
+    var yZoom by mutableFloatStateOf(1f)
+        private set
 
-    val isZoomed: Boolean get() = end - start < 0.999f
+    val isZoomed: Boolean get() = end - start < 0.999f || yZoom > 1.001f
 
     fun reset() {
         start = 0f
         end = 1f
+        yZoom = 1f
+    }
+
+    fun resetY() {
+        yZoom = 1f
+    }
+
+    /** Stretches (factor > 1) or shrinks the y axis. */
+    fun zoomY(factor: Float) {
+        yZoom = (yZoom * factor).coerceIn(1f, MAX_Y_ZOOM)
     }
 
     /**
@@ -118,6 +134,7 @@ class ChartZoom {
 
     private companion object {
         const val MIN_VISIBLE_FRACTION = 0.03f
+        const val MAX_Y_ZOOM = 50f
     }
 }
 
@@ -126,7 +143,8 @@ fun rememberChartZoom(vararg keys: Any?): ChartZoom = remember(*keys) { ChartZoo
 
 /**
  * Spectrum plot: grid with axis labels, the spectrum as a line with the area below it filled,
- * peak markers, and optional overlays. Pinch to zoom, drag to pan, double tap to reset.
+ * peak markers, and optional overlays. Pinch horizontally to zoom the x axis, drag to pan, pinch
+ * vertically to stretch the y axis (when [verticalZoom]), double tap to reset.
  *
  * @param values samples evenly spaced from [xStart] to [xEnd] (axis units); NaN leaves a gap
  * @param fillColorAt color of the fill at an x position (wavelength colors once calibrated);
@@ -134,6 +152,8 @@ fun rememberChartZoom(vararg keys: Any?): ChartZoom = remember(*keys) { ChartZoo
  * @param reference optional curve drawn dashed over the spectrum (same scale as [values])
  * @param clipped per sample: true where the sensor clipped; shown as red bands
  * @param zoom zoom state; null disables zooming
+ * @param verticalZoom vertical pinches stretch the y axis ([ChartZoom.yZoom]; the caller applies it
+ *   to [yScale])
  * @param onTap called with the tapped x (axis units) and a touch tolerance (axis units)
  * @param markerDrag long press + drag handling for user markers
  */
@@ -151,6 +171,7 @@ fun SpectrumChart(
     reference: FloatArray? = null,
     clipped: BooleanArray? = null,
     zoom: ChartZoom? = null,
+    verticalZoom: Boolean = false,
     emptyHint: String? = null,
     onTap: ((x: Float, tolerance: Float) -> Unit)? = null,
     markerDrag: MarkerDragCallbacks? = null,
@@ -171,14 +192,16 @@ fun SpectrumChart(
     val tapHandler by rememberUpdatedState(onTap)
     val dragHandler by rememberUpdatedState(markerDrag)
     val visibleRange by rememberUpdatedState(visibleStart to visibleEnd)
+    val yZoomEnabled by rememberUpdatedState(verticalZoom)
 
     val gestures = Modifier
         .pointerInput(zoom) {
             if (zoom == null) return@pointerInput
-            detectTransformGestures { centroid, pan, gestureZoom, _ ->
+            detectAxisZoomGestures(minSpan = MIN_PINCH_SPAN.toPx()) { centroid, pan, zoomX, zoomY ->
                 val left = PLOT_PADDING.toPx()
                 val width = size.width - 2 * left
-                if (width > 0f) zoom.transform(((centroid.x - left) / width).coerceIn(0f, 1f), pan.x / width, gestureZoom)
+                if (width > 0f) zoom.transform(((centroid.x - left) / width).coerceIn(0f, 1f), pan.x / width, zoomX)
+                if (yZoomEnabled) zoom.zoomY(zoomY)
             }
         }
         .pointerInput(zoom) {
@@ -274,6 +297,59 @@ fun SpectrumChart(
         }
     }
 }
+
+/**
+ * Pinch and pan with a separate zoom factor per axis: each one follows the fingers' distance
+ * along that axis, so a horizontal pinch does not stretch vertically and vice versa. An axis on
+ * which the fingers are closer than [minSpan] does not zoom (its ratio would be mostly noise).
+ * Like detectTransformGestures, nothing is consumed until the touch slop is passed, so taps and
+ * long presses still work.
+ */
+private suspend fun PointerInputScope.detectAxisZoomGestures(
+    minSpan: Float,
+    onGesture: (centroid: Offset, pan: Offset, zoomX: Float, zoomY: Float) -> Unit,
+) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var pastSlop = false
+        var travel = Offset.Zero
+        var spanChange = 0f
+        do {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) break
+            val pointers = event.changes.filter { it.pressed && it.previousPressed }
+            if (pointers.isEmpty()) continue
+            val centroid = pointers.fold(Offset.Zero) { acc, c -> acc + c.position } / pointers.size.toFloat()
+            val previous = pointers.fold(Offset.Zero) { acc, c -> acc + c.previousPosition } / pointers.size.toFloat()
+            val pan = centroid - previous
+            var zoomX = 1f
+            var zoomY = 1f
+            if (pointers.size >= 2) {
+                val a = pointers[0]
+                val b = pointers[1]
+                fun ratio(now: Float, before: Float) = if (now >= minSpan && before >= minSpan) now / before else 1f
+                val dxNow = abs(a.position.x - b.position.x)
+                val dxBefore = abs(a.previousPosition.x - b.previousPosition.x)
+                val dyNow = abs(a.position.y - b.position.y)
+                val dyBefore = abs(a.previousPosition.y - b.previousPosition.y)
+                zoomX = ratio(dxNow, dxBefore)
+                zoomY = ratio(dyNow, dyBefore)
+                spanChange += abs(dxNow - dxBefore) + abs(dyNow - dyBefore)
+            }
+            if (!pastSlop) {
+                travel += pan
+                pastSlop = travel.getDistance() > viewConfiguration.touchSlop || spanChange > viewConfiguration.touchSlop
+            }
+            if (pastSlop) {
+                if (pan != Offset.Zero || zoomX != 1f || zoomY != 1f) onGesture(centroid, pan, zoomX, zoomY)
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+/** Below this finger distance along an axis, a pinch does not zoom that axis. */
+private val MIN_PINCH_SPAN = 40.dp
 
 /** Horizontal inset of the plot area inside the chart; other views aligned with the plot use it too. */
 internal val PLOT_PADDING = 4.dp

@@ -329,6 +329,10 @@ private fun SpectrometerScreenContent(
     val axis = chartAxis(state)
     // A new zoom when the axis changes meaning (pixels <-> nm).
     val zoom = rememberChartZoom(axis.calibrated)
+    // Auto scale fits the y axis to the data; a manual stretch would only linger unseen.
+    LaunchedEffect(state.processing.autoScale) {
+        if (state.processing.autoScale) zoom.resetY()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -716,7 +720,7 @@ private fun SpectrumArea(
             values = current?.values,
             xStart = current?.let { axis.x(it.firstPixel.toFloat()) } ?: 0f,
             xEnd = current?.let { axis.x(it.lastPixel.toFloat()) } ?: 1920f,
-            yScale = yScaleFor(current?.mode ?: DisplayMode.Intensity, current?.values, state.processing.autoScale),
+            yScale = yScaleFor(current?.mode ?: DisplayMode.Intensity, current?.values, state.processing.autoScale, zoom.yZoom),
             fillColorAt = if (axis.calibrated) ::wavelengthToColor else null,
             peaks = current?.peaks.orEmpty().map {
                 PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
@@ -726,6 +730,8 @@ private fun SpectrumArea(
             reference = current?.reference?.takeIf { current.mode == DisplayMode.Intensity && state.showReferenceCurve },
             clipped = current?.clipped,
             zoom = zoom,
+            // With auto scale the y axis follows the data; otherwise it can be stretched by hand.
+            verticalZoom = !state.processing.autoScale,
             emptyHint = stringResource(R.string.spectrum_empty_hint),
             onTap = if (session != null) actions.onChartTap else null,
             markerDrag = MarkerDragCallbacks(
