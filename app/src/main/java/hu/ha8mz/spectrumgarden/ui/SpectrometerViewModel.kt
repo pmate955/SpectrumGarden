@@ -9,6 +9,7 @@ import hu.ha8mz.spectrumgarden.data.SettingsStore
 import hu.ha8mz.spectrumgarden.export.ExportResult
 import hu.ha8mz.spectrumgarden.export.ExportSnapshot
 import hu.ha8mz.spectrumgarden.export.SpectrumExporter
+import hu.ha8mz.spectrumgarden.spectrum.AutoExposure
 import hu.ha8mz.spectrumgarden.spectrum.Calibration
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
 import hu.ha8mz.spectrumgarden.spectrum.ColorBandRenderer
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -103,6 +105,17 @@ data class SpectrometerUiState(
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
+
+    /**
+     * The exposure in effect (100 µs units), or null if the camera decides it. Auto exposure is
+     * done by the app and known, except with cameras that report no exposure range, where the
+     * camera's own auto mode is used.
+     */
+    val effectiveExposure: Int?
+        get() {
+            val hasRange = (camera as? CameraState.Streaming)?.info?.exposureRange != null
+            return cameraSettings.takeUnless { it.autoExposure && !hasRange }?.exposure
+        }
 }
 
 /**
@@ -119,6 +132,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     private val processor = SpectrumProcessor()
     private val locateRequested = AtomicBoolean(false)
     private val exporter = SpectrumExporter(application)
+    private val autoExposure = AutoExposure()
 
     private val _events = Channel<UiEvent>(Channel.BUFFERED)
     val events: Flow<UiEvent> = _events.receiveAsFlow()
@@ -174,6 +188,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             }
             val frame = processor.process(luma, width, height)
             _spectrum.value = frame
+            if (frame != null) runAutoExposure()
             _colorBand.value = renderColorBand(luma, width, height, frame)
         }
         viewModelScope.launch {
@@ -195,6 +210,19 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
                 }
             }
         }
+    }
+
+    /** Called on the camera thread after each processed frame. */
+    private fun runAutoExposure() {
+        val state = _uiState.value
+        if (!state.cameraSettings.autoExposure) return
+        val range = (state.camera as? CameraState.Streaming)?.info?.exposureRange ?: return
+        val next = autoExposure.update(
+            processor.framePeak, processor.frameClipped, state.cameraSettings.exposure, range.min, range.max,
+        ) ?: return
+        updateCameraSettings { it.copy(exposure = next) }
+        // The time-averaged curve would mix the old and new brightness for a while.
+        processor.resetHistory()
     }
 
     /** The calibration as the chart applies it: saved, not calibrating, direction matching the mirroring. */
@@ -275,9 +303,9 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     fun setPreviewExpanded(expanded: Boolean) = _uiState.update { it.copy(previewExpanded = expanded) }
 
+    /** Thread-safe: also called from the camera thread by the auto exposure. */
     fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
-        val newSettings = transform(_uiState.value.cameraSettings)
-        _uiState.update { it.copy(cameraSettings = newSettings) }
+        val newSettings = _uiState.updateAndGet { it.copy(cameraSettings = transform(it.cameraSettings)) }.cameraSettings
         camera.applySettings(newSettings)
         store.saveCamera(newSettings)
     }
@@ -316,7 +344,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     // --- Dark frame & reference ----------------------------------------------------------------
 
-    private fun currentExposure(): Int? = _uiState.value.cameraSettings.takeUnless { it.autoExposure }?.exposure
+    private fun currentExposure(): Int? = _uiState.value.effectiveExposure
 
     /** Stores the current (time-averaged) spectrum as dark frame; take it with the light blocked. */
     fun captureDark() {
@@ -410,7 +438,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             imageWidth = info.width,
             imageHeight = info.height,
             streamFormat = info.format.name,
-            exposureMs = state.cameraSettings.takeUnless { it.autoExposure }?.let { it.exposure / 10f },
+            exposureMs = state.effectiveExposure?.let { it / 10f },
             roi = state.roi.toPixels(info.width, info.height),
             frame = frame,
             markers = state.markers.map { displayToRaw(it, flip, info.width) }

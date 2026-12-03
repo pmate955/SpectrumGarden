@@ -638,7 +638,7 @@ private fun Controls(tab: ControlTab, state: SpectrometerUiState, actions: Scree
             reference = state.reference,
             roiPixels = state.roi.toPixels(width, camera.info.height),
             flip = state.flipHorizontal,
-            currentExposure = state.cameraSettings.takeUnless { it.autoExposure }?.exposure,
+            currentExposure = state.effectiveExposure,
             displayMode = state.displayMode,
             showReferenceCurve = state.showReferenceCurve,
             onCaptureDark = actions.onCaptureDark,
@@ -773,10 +773,11 @@ private fun StatusLine(frame: SpectrumFrame?, state: SpectrometerUiState, calibr
         }
     }
     val right = if (state.isStreaming) {
-        val exposure = if (state.cameraSettings.autoExposure) {
-            stringResource(R.string.status_auto_exposure)
-        } else {
-            formatExposureMs(state.cameraSettings.exposure)
+        val known = state.effectiveExposure
+        val exposure = when {
+            known == null -> stringResource(R.string.status_auto_exposure)
+            state.cameraSettings.autoExposure -> stringResource(R.string.status_auto_exposure_value, formatExposureMs(known))
+            else -> formatExposureMs(known)
         }
         exposure + " · " + String.format(Locale.ROOT, "%.0f fps", state.frameRate)
     } else {

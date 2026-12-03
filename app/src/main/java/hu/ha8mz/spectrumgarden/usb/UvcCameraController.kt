@@ -52,6 +52,7 @@ class UvcCameraController(context: Context) {
     private var controlBlock: USBMonitor.UsbControlBlock? = null
     private var openedDevice: UsbDevice? = null
     private var exposure: UvcExposure? = null
+    private var exposureRange: ExposureRange? = null
     private var previewTexture: SurfaceTexture? = null
     private var previewSurface: Surface? = null
     /** libuvc only starts streaming when a preview window exists, so start is deferred until then. */
@@ -237,6 +238,7 @@ class UvcCameraController(context: Context) {
             val exp = UvcExposure(cam)
             exposure = exp
             val range = exp.readRange()
+            exposureRange = range
             Log.i(TAG, "Streaming ${mode.width}x${mode.height} ${mode.format}, exposure range $range")
             applySettingsToCamera()
 
@@ -279,8 +281,11 @@ class UvcCameraController(context: Context) {
     private fun applySettingsToCamera() {
         val cam = camera ?: return
         exposure?.let { exp ->
-            exp.setAuto(settings.autoExposure)
-            if (!settings.autoExposure) exp.setExposure(settings.exposure)
+            // Auto exposure is done in software (see AutoExposure), which sets the exposure
+            // manually; the camera's own auto mode is only a fallback when it reports no range.
+            val hardwareAuto = settings.autoExposure && exposureRange == null
+            exp.setAuto(hardwareAuto)
+            if (!hardwareAuto) exp.setExposure(settings.exposure)
         }
         runCatching { cam.setAutoWhiteBlance(settings.autoWhiteBalance) }
             .onFailure { Log.w(TAG, "Setting white balance failed", it) }
@@ -296,6 +301,7 @@ class UvcCameraController(context: Context) {
         controlBlock = null
         openedDevice = null
         exposure = null
+        exposureRange = null
         frameWidth = 0
         frameHeight = 0
         previewRunning = false

@@ -26,6 +26,17 @@ class SpectrumProcessor {
 
     @Volatile private var resetRequested = false
 
+    /**
+     * Highest point of the latest frame's own spectrum (smoothed along the band, dark frame
+     * subtracted, but not time-averaged, so it follows an exposure change at once), 0..255.
+     */
+    var framePeak: Float = Float.NaN
+        private set
+
+    /** Some column of the latest frame was saturated. */
+    var frameClipped: Boolean = false
+        private set
+
     private val smoother = GaussianSmoother()
     private var raw = FloatArray(0)
     private var filtered = FloatArray(0)
@@ -88,6 +99,13 @@ class SpectrumProcessor {
 
         val darkValues = dark?.takeIf { it.matches(px, flip) }?.values
         val intensity = FloatArray(n) { acc[it] - (darkValues?.get(it) ?: 0f) }
+        var peak = Float.NaN
+        for (i in 0 until n) {
+            val v = filtered[i] - (darkValues?.get(i) ?: 0f)
+            if (peak.isNaN() || v > peak) peak = v
+        }
+        framePeak = peak
+        frameClipped = clipped.any { it }
         val referenceValues = reference?.takeIf { it.matches(px, flip) }?.values?.let { ref ->
             FloatArray(n) { ref[it] - (darkValues?.get(it) ?: 0f) }
         }

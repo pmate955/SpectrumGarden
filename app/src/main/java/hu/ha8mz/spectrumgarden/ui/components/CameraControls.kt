@@ -57,6 +57,13 @@ fun CameraControls(
         )
 
         val range = stream.exposureRange
+        if (settings.autoExposure && range != null) {
+            Text(
+                stringResource(R.string.camera_auto_exposure_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (range != null) {
             val value = settings.exposure.coerceIn(range.min, range.max)
             LabeledSlider(
