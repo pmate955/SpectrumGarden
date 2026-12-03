@@ -17,6 +17,8 @@ object CsvWriter {
         fun f(value: Float, decimals: Int) = String.format(Locale.ROOT, "%.${decimals}f", value)
 
         meta("source", "SpectrumGarden")
+        // One line, so a pasted newline cannot break the comment block.
+        s.label.trim().takeIf { it.isNotEmpty() }?.let { meta("sample", it.replace(Regex("\\s+"), " ")) }
         meta("time", s.timestamp.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         meta("device", "${s.deviceName} ${s.imageWidth}x${s.imageHeight} ${s.streamFormat}")
         meta("exposure_ms", s.exposureMs?.let { f(it, 1) } ?: "auto")

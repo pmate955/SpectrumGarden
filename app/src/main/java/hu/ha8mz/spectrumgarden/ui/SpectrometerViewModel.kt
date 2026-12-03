@@ -78,6 +78,8 @@ data class SpectrometerUiState(
     /** Non-null while calibration mode is open. */
     val calibrationSession: CalibrationSession? = null,
     val isExporting: Boolean = false,
+    /** Non-null while the save dialog is open: the label it starts with (the previous one). */
+    val saveDialogLabel: String? = null,
     val dark: StoredSpectrum? = null,
     val reference: StoredSpectrum? = null,
     val displayMode: DisplayMode = DisplayMode.Intensity,
@@ -354,12 +356,47 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
 
     // --- Export --------------------------------------------------------------------------------
 
-    /** Saves the current spectrum as PNG + CSV. */
+    /** The spectrum frozen when Save was tapped, waiting for the user to name the sample. */
+    private var pendingExport: ExportSnapshot? = null
+
+    /** The label of the last save; offered again, since a sample is often measured repeatedly. */
+    private var lastExportLabel = ""
+
+    /** Freezes the current spectrum and opens the dialog that asks what was measured. */
     fun export() {
+        if (_uiState.value.isExporting || pendingExport != null) return
+        pendingExport = snapshot() ?: return
+        _uiState.update { it.copy(saveDialogLabel = lastExportLabel) }
+    }
+
+    fun cancelExport() {
+        pendingExport?.colorBand?.recycle()
+        pendingExport = null
+        _uiState.update { it.copy(saveDialogLabel = null) }
+    }
+
+    /** Saves the frozen spectrum as PNG + CSV, with [label] in the file names and on the chart. */
+    fun confirmExport(label: String) {
+        val snapshot = pendingExport ?: return
+        pendingExport = null
+        lastExportLabel = label.trim()
+        snapshot.label = lastExportLabel
+        _uiState.update { it.copy(saveDialogLabel = null, isExporting = true) }
+        viewModelScope.launch {
+            try {
+                _events.send(UiEvent.Exported(exporter.export(snapshot)))
+            } catch (e: Exception) {
+                _events.send(UiEvent.ExportFailed(e.message ?: e.javaClass.simpleName))
+            } finally {
+                _uiState.update { it.copy(isExporting = false) }
+            }
+        }
+    }
+
+    private fun snapshot(): ExportSnapshot? {
         val state = _uiState.value
-        val frame = _spectrum.value ?: return
-        val info = (state.camera as? CameraState.Streaming)?.info ?: return
-        if (state.isExporting) return
+        val frame = _spectrum.value ?: return null
+        val info = (state.camera as? CameraState.Streaming)?.info ?: return null
 
         val flip = state.flipHorizontal
         val calibration = activeCalibration(state, info.width)
@@ -367,7 +404,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             FloatArray(frame.values.size) { i -> cal.nmAtDisplay((frame.firstPixel + i).toFloat(), flip, info.width) }
         }
         val band = _colorBand.value?.takeIf { calibration != null }
-        val snapshot = ExportSnapshot(
+        return ExportSnapshot(
             timestamp = LocalDateTime.now(),
             deviceName = info.deviceName,
             imageWidth = info.width,
@@ -387,17 +424,6 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             colorBand = band?.bitmap?.copy(Bitmap.Config.ARGB_8888, false),
             colorBandFirstPixel = band?.firstPixel ?: 0,
         )
-
-        _uiState.update { it.copy(isExporting = true) }
-        viewModelScope.launch {
-            try {
-                _events.send(UiEvent.Exported(exporter.export(snapshot)))
-            } catch (e: Exception) {
-                _events.send(UiEvent.ExportFailed(e.message ?: e.javaClass.simpleName))
-            } finally {
-                _uiState.update { it.copy(isExporting = false) }
-            }
-        }
     }
 
     // --- Markers -------------------------------------------------------------------------------

@@ -70,6 +70,11 @@
 
     <string name="action_share">Share</string>
     <string name="export_saved">Saved to %1$s</string>
+    <string name="save_dialog_title">Save spectrum</string>
+    <string name="save_dialog_label">What is measured? (optional)</string>
+    <string name="save_dialog_placeholder">e.g. Neon lamp</string>
+    <string name="save_dialog_save">Save</string>
+    <string name="save_dialog_cancel">Cancel</string>
     <string name="export_failed">Saving failed: %1$s</string>
     <string name="export_share_title">Share spectrum</string>
     <string name="export_exposure">Exposure: %1$s</string>

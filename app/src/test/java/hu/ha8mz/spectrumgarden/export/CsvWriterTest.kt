@@ -60,6 +60,21 @@ class CsvWriterTest {
     }
 
     @Test
+    fun fileNameAppendsSafeLabel() {
+        val s = snapshot(true).apply { label = "  Neon lamp / 2. próba: \"jó\"?  " }
+        assertEquals("spectrum_2026-11-26_20-51-03_Neon_lamp_2._próba_jó", s.baseFileName)
+        assertEquals("", ExportSnapshot.fileNamePart(" ?*/ "))
+        assertEquals(60, ExportSnapshot.fileNamePart("a".repeat(100)).length)
+    }
+
+    @Test
+    fun labelIsWrittenAsSampleLine() {
+        val csv = CsvWriter.build(snapshot(true).apply { label = "Neon\nlamp" })
+        assertTrue(csv.contains("# sample: Neon lamp\n"))
+        assertTrue(!CsvWriter.build(snapshot(true)).contains("# sample"))
+    }
+
+    @Test
     fun referenceAddsTransmissionAndAbsorbance() {
         val frame = SpectrumFrame(
             values = floatArrayOf(0.5f, Float.NaN),

@@ -32,6 +32,8 @@ class ExportSnapshot(
     /** The colorized camera band (a private copy); column `c` is display column [colorBandFirstPixel] + c. */
     val colorBand: Bitmap? = null,
     val colorBandFirstPixel: Int = 0,
+    /** What was measured, as typed by the user when saving (may be empty). */
+    var label: String = "",
 ) {
     val isCalibrated: Boolean get() = wavelengths != null
 
@@ -50,11 +52,32 @@ class ExportSnapshot(
 
     fun peakAxisValues(): List<Pair<Peak, Float>> = frame.peaks.map { it to axisValue(it.exactPosition) }
 
-    /** Base file name without extension, e.g. "spectrum_2026-11-26_20-51-03". */
-    val baseFileName: String get() = "spectrum_" + timestamp.format(FILE_TIME)
+    /**
+     * Base file name without extension, e.g. "spectrum_2026-11-26_20-51-03", followed by the
+     * label made file-name safe: "spectrum_2026-11-26_20-51-03_Neon_lamp".
+     */
+    val baseFileName: String
+        get() {
+            val base = "spectrum_" + timestamp.format(FILE_TIME)
+            val part = fileNamePart(label)
+            return if (part.isEmpty()) base else "${base}_$part"
+        }
 
     companion object {
         private val FILE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")
+        private const val MAX_LABEL_CHARS = 60
+
+        /**
+         * [label] as a file name fragment: whitespace and characters that are not allowed (or are
+         * awkward) in file names become '_', runs of '_' collapse, and the result is trimmed of
+         * '_' and '.' and shortened. Letters of any script (e.g. "ő") are kept.
+         */
+        fun fileNamePart(label: String): String = label
+            .replace(Regex("""[\s\p{Cntrl}\\/:*?"<>|#%&{}$!'`@+=;,\[\]]"""), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_', '.')
+            .take(MAX_LABEL_CHARS)
+            .trimEnd('_', '.')
     }
 }
 

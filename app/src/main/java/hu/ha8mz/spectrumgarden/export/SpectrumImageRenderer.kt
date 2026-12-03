@@ -60,7 +60,14 @@ class SpectrumImageRenderer(private val context: Context) {
     }
 
     private fun drawHeader(canvas: Canvas, s: ExportSnapshot) {
-        canvas.drawText(context.getString(R.string.app_name), 60f, 82f, titlePaint)
+        val title = context.getString(R.string.app_name)
+        canvas.drawText(title, 60f, 82f, titlePaint)
+        val label = s.label.trim().replace(Regex("\\s+"), " ")
+        if (label.isNotEmpty()) {
+            val x = 60f + titlePaint.measureText(title)
+            val text = "  ·  " + ellipsize(label, labelTitlePaint, canvas.width - 60f - x - labelTitlePaint.measureText("  ·  "))
+            canvas.drawText(text, x, 82f, labelTitlePaint)
+        }
         val time = s.timestamp.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))
         val exposure = s.exposureMs?.let { "%.1f ms".format(it) } ?: context.getString(R.string.export_exposure_auto)
         val details = listOf(
@@ -86,6 +93,14 @@ class SpectrumImageRenderer(private val context: Context) {
             if (s.frame.darkApplied) add(context.getString(R.string.export_dark_subtracted))
         }.joinToString("   ·   ")
         canvas.drawText("$calText   ·   $extras", 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)
+    }
+
+    /** [text] shortened with "…" to fit [maxWidth] pixels. */
+    private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        var end = text.length
+        while (end > 0 && paint.measureText(text, 0, end) + paint.measureText("…") > maxWidth) end--
+        return text.substring(0, end).trimEnd() + "…"
     }
 
     private fun drawGrid(
@@ -323,6 +338,7 @@ class SpectrumImageRenderer(private val context: Context) {
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#E6EDF3"); textSize = 48f; typeface = Typeface.DEFAULT_BOLD
         }
+        val labelTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#C9D4E0"); textSize = 48f }
         val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#9AA7B8"); textSize = 30f }
         val warningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER; textSize = 30f }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8592A3"); textSize = 28f }

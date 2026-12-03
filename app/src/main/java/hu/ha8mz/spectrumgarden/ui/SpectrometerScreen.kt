@@ -11,6 +11,16 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -267,6 +277,39 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onCancelCalibration = viewModel::cancelCalibration,
             onClearCalibration = viewModel::clearCalibration,
         ),
+    )
+
+    state.saveDialogLabel?.let { initial ->
+        SaveDialog(initial, onSave = viewModel::confirmExport, onDismiss = viewModel::cancelExport)
+    }
+}
+
+/** Asks what the spectrum shows; the text goes into the file names and onto the chart. */
+@Composable
+private fun SaveDialog(initialLabel: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    // Selected, so typing replaces the previous label and Save keeps it.
+    var label by remember { mutableStateOf(TextFieldValue(initialLabel, TextRange(0, initialLabel.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.save_dialog_title)) },
+        text = {
+            OutlinedTextField(
+                value = label,
+                onValueChange = { label = it },
+                label = { Text(stringResource(R.string.save_dialog_label)) },
+                placeholder = { Text(stringResource(R.string.save_dialog_placeholder)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSave(label.text) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(label.text) }) { Text(stringResource(R.string.save_dialog_save)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.save_dialog_cancel)) } },
     )
 }
 
