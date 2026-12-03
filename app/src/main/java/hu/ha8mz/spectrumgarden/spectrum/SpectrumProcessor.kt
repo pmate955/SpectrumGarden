@@ -27,6 +27,19 @@ class SpectrumProcessor {
     @Volatile private var resetRequested = false
 
     /**
+     * Peak hold: the spectrum shown is the per-column maximum of the time-averaged spectrum since
+     * hold was switched on (or the history reset), so every display mode and the peaks follow it.
+     */
+    @Volatile var peakHold: Boolean = false
+        set(value) {
+            field = value
+            held = null
+        }
+    private var held: FloatArray? = null
+    private var heldClipped: BooleanArray? = null
+    private var heldKey: Pair<RoiPixels, Boolean>? = null
+
+    /**
      * Highest point of the latest frame's own spectrum (smoothed along the band, dark frame
      * subtracted, but not time-averaged, so it follows an exposure change at once), 0..255.
      */
@@ -74,13 +87,14 @@ class SpectrumProcessor {
         }
         averageColumns(luma, width, px, flipHorizontal, raw, clippedCounts)
         val minClipped = minClippedPixels(px.height)
-        val clipped = BooleanArray(n) { clippedCounts[it] >= minClipped }
+        val clippedNow = BooleanArray(n) { clippedCounts[it] >= minClipped }
 
         smoother.smooth(raw, filterSigma(settings.filter), filtered)
 
         var acc = accumulated
         if (acc == null || accumulatedKey != px || resetRequested) {
             resetRequested = false
+            held = null
             acc = filtered.copyOf()
             accumulated = acc
             accumulatedKey = px
@@ -95,17 +109,39 @@ class SpectrumProcessor {
         }
 
         val flip = flipHorizontal
-        latest = StoredSpectrum(px, flip, acc.copyOf(), null, 0L)
+        val hold = peakHold
+        var shown: FloatArray = acc
+        var clipped = clippedNow
+        if (hold) {
+            var h = held
+            var hc = heldClipped
+            if (h == null || hc == null || heldKey != (px to flip) || h.size != n || hc.size != n) {
+                h = acc.copyOf()
+                hc = clippedNow.copyOf()
+                heldKey = px to flip
+            } else {
+                for (i in 0 until n) {
+                    if (acc[i] > h[i]) h[i] = acc[i]
+                    if (clippedNow[i]) hc[i] = true
+                }
+            }
+            held = h
+            heldClipped = hc
+            shown = h
+            clipped = hc.copyOf()
+        }
+        // What is shown is what gets captured as dark frame / reference.
+        latest = StoredSpectrum(px, flip, shown.copyOf(), null, 0L)
 
         val darkValues = dark?.takeIf { it.matches(px, flip) }?.values
-        val intensity = FloatArray(n) { acc[it] - (darkValues?.get(it) ?: 0f) }
+        val intensity = FloatArray(n) { shown[it] - (darkValues?.get(it) ?: 0f) }
         var peak = Float.NaN
         for (i in 0 until n) {
             val v = filtered[i] - (darkValues?.get(i) ?: 0f)
             if (peak.isNaN() || v > peak) peak = v
         }
         framePeak = peak
-        frameClipped = clipped.any { it }
+        frameClipped = clippedNow.any { it }
         val referenceValues = reference?.takeIf { it.matches(px, flip) }?.values?.let { ref ->
             FloatArray(n) { ref[it] - (darkValues?.get(it) ?: 0f) }
         }
@@ -135,6 +171,7 @@ class SpectrumProcessor {
             reference = referenceValues,
             mode = mode,
             darkApplied = darkValues != null,
+            peakHold = hold,
         )
     }
 

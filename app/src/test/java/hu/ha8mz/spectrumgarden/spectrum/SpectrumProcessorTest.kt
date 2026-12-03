@@ -147,4 +147,29 @@ class SpectrumProcessorTest {
         assertNotNull(roi)
         return roi!!
     }
+
+    @Test
+    fun peakHoldKeepsTheMaximumPerColumn() {
+        val p = processor(flip = false).apply { peakHold = true }
+        p.process(bandFrame { if (it < 100) 200 else 50 }, width, height)
+        val frame = p.process(bandFrame { if (it < 100) 20 else 150 }, width, height)!!
+        assertTrue(frame.peakHold)
+        assertEquals(200f, frame.values[10], 0.01f)
+        assertEquals(150f, frame.values[150], 0.01f)
+
+        // Switching it off shows the live spectrum again.
+        p.peakHold = false
+        val live = p.process(bandFrame { if (it < 100) 20 else 150 }, width, height)!!
+        assertFalse(live.peakHold)
+        assertEquals(20f, live.values[10], 0.01f)
+    }
+
+    @Test
+    fun resetHistoryRestartsPeakHold() {
+        val p = processor(flip = false).apply { peakHold = true }
+        p.process(bandFrame { 200 }, width, height)
+        p.resetHistory()
+        val frame = p.process(bandFrame { 30 }, width, height)!!
+        assertEquals(30f, frame.values[10], 0.01f)
+    }
 }

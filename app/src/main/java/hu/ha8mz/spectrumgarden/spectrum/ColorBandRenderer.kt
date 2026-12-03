@@ -30,6 +30,8 @@ class ColorBandRenderer {
      * Each pixel's brightness is (luma − offset[column]) × [gain], clamped to 0..255.
      *
      * @param offset per ROI column, subtracted before scaling (the dark frame); null: none
+     * @param hold peak hold: per output pixel, the highest sensor value seen so far (updated in
+     *   place, and used instead of the frame's value); null: no hold. Use [newHold] to create it.
      * @return the absolute display column of the first output column
      */
     fun render(
@@ -42,6 +44,7 @@ class ColorBandRenderer {
         out: IntArray,
         gain: Float = 1f,
         offset: FloatArray? = null,
+        hold: IntArray? = null,
     ): Int {
         val (px, rows) = bandRows(roi, width, height)
         val outW = px.width
@@ -49,6 +52,7 @@ class ColorBandRenderer {
         val outH = minOf(bandRows, MAX_ROWS)
         require(out.size >= outW * outH) { "Output buffer too small" }
         val columnOffset = offset?.takeIf { it.size == outW }
+        val held = hold?.takeIf { it.size >= outW * outH }
 
         val key = LutKey(calibration, px.x0, px.x1, flip, width)
         if (key != lutKey) {
@@ -66,7 +70,10 @@ class ColorBandRenderer {
             for (i in 0 until outW) {
                 val displayX = px.x0 + i
                 val rawX = if (flip) width - 1 - displayX else displayX
-                val sensor = luma.get(rowStart + rawX).toInt() and 0xFF
+                var sensor = luma.get(rowStart + rawX).toInt() and 0xFF
+                if (held != null) {
+                    if (held[outRow + i] > sensor) sensor = held[outRow + i] else held[outRow + i] = sensor
+                }
                 val v = if (gain == 1f && columnOffset == null) {
                     sensor
                 } else {
@@ -80,6 +87,12 @@ class ColorBandRenderer {
             }
         }
         return px.x0
+    }
+
+    /** An empty peak hold buffer for [render] (all zero, so the first frame fills it). */
+    fun newHold(roi: Roi, width: Int, height: Int): IntArray {
+        val (w, h) = outputSize(roi, width, height)
+        return IntArray(w * h)
     }
 
     private data class LutKey(val calibration: Calibration, val x0: Int, val x1: Int, val flip: Boolean, val width: Int)

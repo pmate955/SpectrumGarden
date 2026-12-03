@@ -127,6 +127,9 @@
     <string name="status_calibrating">Calibrating</string>
     <string name="status_dark">Dark subtracted</string>
     <string name="status_auto_exposure">Auto exposure</string>
+    <string name="status_peak_hold">Peak hold</string>
+    <string name="action_peak_hold">Peak hold</string>
+    <string name="export_peak_hold">peak hold</string>
     <string name="status_auto_exposure_value">Auto %1$s</string>
     <string name="action_more">More options</string>
     <string name="menu_remove_markers">Remove markers (%1$d)</string>

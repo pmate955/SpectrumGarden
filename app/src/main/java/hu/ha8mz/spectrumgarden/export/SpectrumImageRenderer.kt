@@ -90,6 +90,7 @@ class SpectrumImageRenderer(private val context: Context) {
         }
         val extras = buildList {
             add(context.getString(modeLabel(s.frame.mode)))
+            if (s.frame.peakHold) add(context.getString(R.string.export_peak_hold))
             if (s.frame.darkApplied) add(context.getString(R.string.export_dark_subtracted))
         }.joinToString("   ·   ")
         canvas.drawText("$calText   ·   $extras", 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)

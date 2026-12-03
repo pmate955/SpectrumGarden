@@ -80,6 +80,8 @@ data class SpectrometerUiState(
     /** Non-null while calibration mode is open. */
     val calibrationSession: CalibrationSession? = null,
     val isExporting: Boolean = false,
+    /** Peak hold: the chart and the color band keep the highest values seen. */
+    val peakHold: Boolean = false,
     /** Non-null while the save dialog is open: the label it starts with (the previous one). */
     val saveDialogLabel: String? = null,
     val dark: StoredSpectrum? = null,
@@ -171,6 +173,11 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     private val colorBandBitmaps = arrayOfNulls<Bitmap>(COLOR_BAND_BUFFERS)
     private var colorBandIndex = 0
 
+    /** Peak hold buffer of the color band (camera thread), and what it was made for. */
+    private var bandHold: IntArray? = null
+    private var bandHoldKey: Any? = null
+    @Volatile private var bandHoldReset = false
+
     private var visible = false
 
     init {
@@ -215,7 +222,8 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
     /** Called on the camera thread after each processed frame. */
     private fun runAutoExposure() {
         val state = _uiState.value
-        if (!state.cameraSettings.autoExposure) return
+        // A held curve made of frames with different exposures would mean nothing.
+        if (!state.cameraSettings.autoExposure || state.peakHold) return
         val range = (state.camera as? CameraState.Streaming)?.info?.exposureRange ?: return
         val next = autoExposure.update(
             processor.framePeak, processor.frameClipped, state.cameraSettings.exposure, range.min, range.max,
@@ -250,8 +258,20 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             gain = 255f / peak.coerceAtLeast(MIN_BAND_PEAK)
             if (frame.darkApplied) offset = processor.dark?.values
         }
+        val hold = if (state.peakHold) {
+            val key = Triple(roi.toPixels(width, height), state.flipHorizontal, width to height)
+            if (bandHoldReset || bandHold == null || bandHoldKey != key) {
+                bandHoldReset = false
+                bandHold = colorBandRenderer.newHold(roi, width, height)
+                bandHoldKey = key
+            }
+            bandHold
+        } else {
+            bandHold = null
+            null
+        }
         val firstPixel = colorBandRenderer.render(
-            luma, width, height, roi, state.flipHorizontal, calibration, colorBandPixels, gain, offset,
+            luma, width, height, roi, state.flipHorizontal, calibration, colorBandPixels, gain, offset, hold,
         )
 
         colorBandIndex = (colorBandIndex + 1) % COLOR_BAND_BUFFERS
@@ -340,7 +360,16 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
         store.saveProcessing(newSettings)
     }
 
-    fun resetHistory() = processor.resetHistory()
+    fun resetHistory() {
+        processor.resetHistory()
+        bandHoldReset = true
+    }
+
+    fun setPeakHold(on: Boolean) {
+        processor.peakHold = on
+        bandHoldReset = true
+        _uiState.update { it.copy(peakHold = on) }
+    }
 
     // --- Dark frame & reference ----------------------------------------------------------------
 

@@ -41,6 +41,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -110,6 +112,7 @@ import hu.ha8mz.spectrumgarden.ui.components.UserMarker
 import hu.ha8mz.spectrumgarden.ui.components.rememberChartZoom
 import hu.ha8mz.spectrumgarden.ui.components.sampleSpectrum
 import hu.ha8mz.spectrumgarden.ui.theme.Accent
+import hu.ha8mz.spectrumgarden.ui.theme.OnAccent
 import hu.ha8mz.spectrumgarden.ui.theme.ChartLine
 import hu.ha8mz.spectrumgarden.ui.theme.ErrorRed
 import hu.ha8mz.spectrumgarden.ui.theme.NumericTextStyle
@@ -127,6 +130,7 @@ import java.util.Locale
 private class ScreenActions(
     val onOpenSheet: (ControlTab?) -> Unit = {},
     val onSave: () -> Unit = {},
+    val onPeakHoldChange: (Boolean) -> Unit = {},
     val onRetry: () -> Unit = {},
     val onPreviewTexture: (SurfaceTexture) -> Unit = {},
     val onPreviewTextureDestroyed: (SurfaceTexture) -> Unit = {},
@@ -237,6 +241,7 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
         actions = ScreenActions(
             onOpenSheet = viewModel::openSheet,
             onSave = viewModel::export,
+            onPeakHoldChange = viewModel::setPeakHold,
             onRetry = viewModel::retryConnection,
             onPreviewTexture = viewModel::setPreviewTexture,
             onPreviewTextureDestroyed = viewModel::releasePreviewTexture,
@@ -516,6 +521,17 @@ private fun TopBar(state: SpectrometerUiState, zoom: ChartZoom, actions: ScreenA
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
             ZoomResetButton(zoom)
+            IconToggleButton(
+                checked = state.peakHold,
+                onCheckedChange = actions.onPeakHoldChange,
+                enabled = state.isStreaming,
+                colors = IconButtonDefaults.iconToggleButtonColors(
+                    checkedContainerColor = Accent,
+                    checkedContentColor = OnAccent,
+                ),
+            ) {
+                Icon(painterResource(R.drawable.ic_peak_hold), stringResource(R.string.action_peak_hold))
+            }
             IconButton(onClick = actions.onSave, enabled = state.isStreaming && !state.isExporting) {
                 if (state.isExporting) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -759,6 +775,7 @@ private fun StatusLine(frame: SpectrumFrame?, state: SpectrometerUiState, calibr
             }
         }
         val extras = listOfNotNull(
+            stringResource(R.string.status_peak_hold).takeIf { frame?.peakHold == true },
             stringResource(R.string.status_dark).takeIf { frame?.darkApplied == true },
             when (frame?.mode) {
                 DisplayMode.Transmission -> stringResource(R.string.mode_transmission)

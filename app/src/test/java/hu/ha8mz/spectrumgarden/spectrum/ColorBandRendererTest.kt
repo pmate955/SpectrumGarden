@@ -64,4 +64,19 @@ class ColorBandRendererTest {
         renderer.render(frame { _, _ -> 5 }, width, height, roi, flip = false, calibration, out, 255f / 60f, offset)
         assertEquals(0xFF000000.toInt(), out[50])
     }
+
+    @Test
+    fun peakHoldKeepsTheBrightestValuePerPixel() {
+        val renderer = ColorBandRenderer()
+        val roi = Roi(startX = 0f, endX = 1f, centerY = 0.5f, height = 0.1f)
+        val (w, h) = renderer.outputSize(roi, width, height)
+        val out = IntArray(w * h)
+        val hold = renderer.newHold(roi, width, height)
+        renderer.render(frame { x, _ -> if (x == 10) 255 else 0 }, width, height, roi, flip = false, calibration, out, hold = hold)
+        renderer.render(frame { x, _ -> if (x == 20) 255 else 0 }, width, height, roi, flip = false, calibration, out, hold = hold)
+
+        assertEquals(wavelengthToColor(410f).toArgb(), out[10])
+        assertEquals(wavelengthToColor(420f).toArgb(), out[20])
+        assertEquals(0xFF000000.toInt(), out[30])
+    }
 }

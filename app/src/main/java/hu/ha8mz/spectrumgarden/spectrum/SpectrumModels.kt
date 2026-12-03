@@ -94,6 +94,8 @@ class SpectrumFrame(
     val reference: FloatArray? = null,
     val mode: DisplayMode = DisplayMode.Intensity,
     val darkApplied: Boolean = false,
+    /** The values are the maxima held since peak hold was switched on, not the live spectrum. */
+    val peakHold: Boolean = false,
 ) {
     val lastPixel: Int get() = firstPixel + values.size - 1
     val saturated: Boolean get() = clipped.any { it }
