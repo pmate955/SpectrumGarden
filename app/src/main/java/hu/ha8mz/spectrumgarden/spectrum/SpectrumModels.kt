@@ -50,13 +50,14 @@ data class RoiPixels(val x0: Int, val x1: Int, val y0: Int, val y1: Int) {
  *
  * @param risingSpeed  1..100, how fast the curve follows increasing intensity (100 = instantly)
  * @param fallingSpeed 1..100, the same for decreasing intensity
- * @param filter       0..100, strength of the spatial (along-wavelength) smoothing
+ * @param filter       0..100, strength of the spatial (along-wavelength) smoothing; 0 (default)
+ *   keeps the full camera resolution
  * @param normalizeBand brightness of the colorized camera band follows the chart (see below)
  */
 data class ProcessingSettings(
     val risingSpeed: Int = 30,
     val fallingSpeed: Int = 30,
-    val filter: Int = 30,
+    val filter: Int = 0,
     val autoScale: Boolean = false,
     val showPeaks: Boolean = true,
     /**

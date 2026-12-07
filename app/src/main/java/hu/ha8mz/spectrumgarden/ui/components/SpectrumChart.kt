@@ -470,7 +470,7 @@ private fun DrawScope.drawSpectrum(
             close()
         }
         drawPath(area, brush)
-        drawPath(line, ChartLine, style = Stroke(width = 1.5.dp.toPx()))
+        drawPath(line, ChartLine, style = Stroke(width = 1.dp.toPx()))
     }
 }
 
