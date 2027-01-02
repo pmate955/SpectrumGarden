@@ -16,6 +16,11 @@ import hu.ha8mz.spectrumgarden.R
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
 import hu.ha8mz.spectrumgarden.spectrum.formatTick
 import hu.ha8mz.spectrumgarden.spectrum.formatValue
+import hu.ha8mz.spectrumgarden.spectrum.identifyLines
+import hu.ha8mz.spectrumgarden.ui.components.candidatesText
+import hu.ha8mz.spectrumgarden.ui.components.chartLabel
+import hu.ha8mz.spectrumgarden.ui.components.speciesSuffix
+import hu.ha8mz.spectrumgarden.ui.components.titleRes
 import hu.ha8mz.spectrumgarden.ui.components.MarkerColor
 import hu.ha8mz.spectrumgarden.spectrum.isMultipleOf
 import hu.ha8mz.spectrumgarden.spectrum.niceStep
@@ -51,8 +56,14 @@ class SpectrumImageRenderer(private val context: Context) {
         if (reference != null && s.frame.mode == DisplayMode.Intensity) {
             drawCurve(canvas, plot, reference, ::yOf, fillWith = null, stroke = referencePaint)
         }
+        drawKnownLines(canvas, plot, s, ::xOf)
         val markerLabels = layoutMarkerLabels(plot, s, ::xOf)
-        drawPeaks(canvas, plot, s, ::xOf, ::yOf, avoid = markerLabels.map { it.second })
+        val lineLabels = layoutKnownLineLabels(plot, s, ::xOf)
+        for ((text, rect) in lineLabels) {
+            canvas.drawRoundRect(rect, 6f, 6f, labelBackgroundPaint)
+            canvas.drawText(text, rect.left + 6f, rect.bottom - 8f, knownLineTextPaint)
+        }
+        drawPeaks(canvas, plot, s, ::xOf, ::yOf, avoid = markerLabels.map { it.second } + lineLabels.map { it.second })
         drawMarkers(canvas, plot, s, ::xOf, ::yOf, markerLabels)
         if (band != null) drawColorBand(canvas, plot, s, band)
         drawFooter(canvas, plot, s, offset = bandSpace)
@@ -92,6 +103,9 @@ class SpectrumImageRenderer(private val context: Context) {
             add(context.getString(modeLabel(s.frame.mode)))
             if (s.frame.peakHold) add(context.getString(R.string.export_peak_hold))
             if (s.frame.darkApplied) add(context.getString(R.string.export_dark_subtracted))
+            if (s.lineSets.isNotEmpty()) {
+                add(context.getString(R.string.export_line_sets, s.lineSets.joinToString(", ") { context.getString(it.titleRes) }))
+            }
         }.joinToString("   ·   ")
         canvas.drawText("$calText   ·   $extras", 60f, 170f, if (s.isCalibrated) subtitlePaint else warningPaint)
     }
@@ -218,7 +232,7 @@ class SpectrumImageRenderer(private val context: Context) {
             val x = xOf(axis)
             val y = yOf(peak.value)
             canvas.drawLine(x, y, x, plot.bottom, peakLinePaint)
-            val label = "%.0f".format(axis)
+            val label = "%.0f".format(axis) + speciesSuffix(identifyLines(axis, s.knownLines))
             val w = peakTextPaint.measureText(label) + 16f
             val h = 40f
             val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
@@ -239,7 +253,45 @@ class SpectrumImageRenderer(private val context: Context) {
     private fun markerLabel(s: ExportSnapshot, pixel: Float): String {
         val unit = if (s.isCalibrated) " nm" else " px"
         val position = (if (s.isCalibrated) "%.1f" else "%.0f").format(s.axisValue(pixel))
-        return position + unit + " · " + formatValue(s.frame.mode, s.valueAt(pixel))
+        val candidates = if (s.isCalibrated) candidatesText(identifyLines(s.axisValue(pixel), s.knownLines)) else null
+        return position + unit + " · " + formatValue(s.frame.mode, s.valueAt(pixel)) + (candidates?.let { " · $it" } ?: "")
+    }
+
+    /** Known lines of the active sets: thin dashed lines over the whole plot height. */
+    private fun drawKnownLines(canvas: Canvas, plot: RectF, s: ExportSnapshot, xOf: (Float) -> Float) {
+        for (line in s.knownLines) {
+            val x = xOf(line.nm)
+            if (x < plot.left || x > plot.right) continue
+            canvas.drawLine(x, plot.top, x, plot.bottom, knownLinePaint)
+        }
+    }
+
+    /**
+     * Labels of the known lines in up to [KNOWN_LINE_ROWS] rows above the bottom of the plot:
+     * "Na D2 589.0" where it fits, else "Na D2", else none.
+     */
+    private fun layoutKnownLineLabels(plot: RectF, s: ExportSnapshot, xOf: (Float) -> Float): List<Pair<String, RectF>> {
+        val placed = ArrayList<Pair<String, RectF>>()
+        val h = 34f
+        val gap = 4f
+        for (line in s.knownLines) {
+            val x = xOf(line.nm)
+            if (x < plot.left || x > plot.right) continue
+            for (text in listOf(line.chartLabel(), line.label).distinct()) {
+                val w = knownLineTextPaint.measureText(text) + 12f
+                val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+                val rect = (0 until KNOWN_LINE_ROWS)
+                    .map { row -> val bottom = plot.bottom - gap - row * (h + gap); RectF(left, bottom - h, left + w, bottom) }
+                    .firstOrNull { r ->
+                        r.top >= plot.top && placed.none { (_, p) -> RectF.intersects(RectF(p).apply { inset(-gap, -gap) }, r) }
+                    }
+                if (rect != null) {
+                    placed.add(text to rect)
+                    break
+                }
+            }
+        }
+        return placed
     }
 
     /** Label boxes of the user markers along the top of the plot, stacked where they would overlap. */
@@ -371,6 +423,11 @@ class SpectrumImageRenderer(private val context: Context) {
         val clippedBandPaint = Paint().apply { color = Color.argb(46, 255, 82, 82) }
         val clippedStripPaint = Paint().apply { color = Color.rgb(255, 82, 82) }
         val bandPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        const val KNOWN_LINE_ROWS = 3
+        val knownLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(120, 159, 195, 214); strokeWidth = 2f; pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f)
+        }
+        val knownLineTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(183, 211, 226); textSize = 24f }
         val bandBackgroundPaint = Paint().apply { color = Color.BLACK }
     }
 }

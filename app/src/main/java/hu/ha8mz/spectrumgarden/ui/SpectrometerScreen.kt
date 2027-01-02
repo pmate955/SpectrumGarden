@@ -84,7 +84,6 @@ import hu.ha8mz.spectrumgarden.export.interpolate
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
 import hu.ha8mz.spectrumgarden.spectrum.LINE_MATCH_TOLERANCE_NM
-import hu.ha8mz.spectrumgarden.spectrum.LineMatch
 import hu.ha8mz.spectrumgarden.spectrum.LineSet
 import hu.ha8mz.spectrumgarden.spectrum.identifyLines
 import hu.ha8mz.spectrumgarden.spectrum.linesOf
@@ -108,6 +107,10 @@ import hu.ha8mz.spectrumgarden.ui.components.MarkerDragCallbacks
 import hu.ha8mz.spectrumgarden.ui.components.PeakMarker
 import hu.ha8mz.spectrumgarden.ui.components.ProcessingControls
 import hu.ha8mz.spectrumgarden.ui.components.ReferenceLineMarker
+import hu.ha8mz.spectrumgarden.ui.components.candidatesText
+import hu.ha8mz.spectrumgarden.ui.components.chartLabel
+import hu.ha8mz.spectrumgarden.ui.components.speciesSuffix
+import hu.ha8mz.spectrumgarden.ui.components.titleRes
 import hu.ha8mz.spectrumgarden.ui.components.ReferenceControls
 import hu.ha8mz.spectrumgarden.ui.components.RoiControls
 import hu.ha8mz.spectrumgarden.ui.components.SettingsSheet
@@ -651,25 +654,6 @@ private fun LineSetsButton(
     }
 }
 
-private val LineSet.titleRes: Int
-    get() = when (this) {
-        LineSet.Mercury -> R.string.line_set_mercury
-        LineSet.Sodium -> R.string.line_set_sodium
-        LineSet.Neon -> R.string.line_set_neon
-        LineSet.Hydrogen -> R.string.line_set_hydrogen
-        LineSet.Helium -> R.string.line_set_helium
-        LineSet.Fraunhofer -> R.string.line_set_fraunhofer
-        LineSet.FlameTest -> R.string.line_set_flame_test
-        LineSet.GasFlame -> R.string.line_set_gas_flame
-    }
-
-/** Known lines near a marker: the nearest with its offset, or up to three names when several fit. */
-private fun candidatesText(matches: List<LineMatch>): String? = when {
-    matches.isEmpty() -> null
-    matches.size == 1 -> matches[0].let { "%s %.1f (Δ%+.1f)".format(it.line.label, it.line.nm, it.delta) }
-    else -> matches.take(3).joinToString(" · ") { "%s %.1f".format(it.line.label, it.line.nm) }
-}
-
 @Composable
 private fun ZoomResetButton(zoom: ChartZoom) {
     if (zoom.isZoomed) {
@@ -824,14 +808,12 @@ private fun SpectrumArea(
             fillColorAt = if (axis.calibrated) ::wavelengthToColor else null,
             peaks = current?.peaks.orEmpty().map {
                 val nm = axis.x(it.exactPosition)
-                // The species of the known lines near the peak, e.g. "589 Na".
-                val species = identifyLines(nm, knownLines).map { m -> m.line.species }.distinct().take(2)
-                val label = axis.shortLabel(it.exactPosition) + if (species.isEmpty()) "" else " " + species.joinToString("/")
-                PeakMarker(nm, it.value, label)
+                // With the species of the known lines near the peak, e.g. "589 Na".
+                PeakMarker(nm, it.value, axis.shortLabel(it.exactPosition) + speciesSuffix(identifyLines(nm, knownLines)))
             },
             lineMarkers = lineMarkers,
             userMarkers = userMarkers,
-            referenceLines = knownLines.map { ReferenceLineMarker(it.nm, it.label + " " + "%.1f".format(it.nm), it.label) },
+            referenceLines = knownLines.map { ReferenceLineMarker(it.nm, it.chartLabel(), it.label) },
             reference = current?.reference?.takeIf { current.mode == DisplayMode.Intensity && state.showReferenceCurve },
             clipped = current?.clipped,
             zoom = zoom,

@@ -2,6 +2,9 @@ package hu.ha8mz.spectrumgarden.export
 
 import android.graphics.Bitmap
 import hu.ha8mz.spectrumgarden.spectrum.Calibration
+import hu.ha8mz.spectrumgarden.spectrum.LineSet
+import hu.ha8mz.spectrumgarden.spectrum.SpectralLine
+import hu.ha8mz.spectrumgarden.spectrum.linesOf
 import hu.ha8mz.spectrumgarden.spectrum.Peak
 import hu.ha8mz.spectrumgarden.spectrum.RoiPixels
 import hu.ha8mz.spectrumgarden.spectrum.SpectrumFrame
@@ -34,8 +37,16 @@ class ExportSnapshot(
     val colorBandFirstPixel: Int = 0,
     /** What was measured, as typed by the user when saving (may be empty). */
     var label: String = "",
+    /** Known line sets shown on the chart when saving. */
+    lineSets: Set<LineSet> = emptySet(),
 ) {
     val isCalibrated: Boolean get() = wavelengths != null
+
+    /** Line sets that apply: only on a wavelength axis. */
+    val lineSets: Set<LineSet> = if (isCalibrated) lineSets else emptySet()
+
+    /** The lines of [lineSets], sorted by wavelength. */
+    val knownLines: List<SpectralLine> = linesOf(this.lineSets)
 
     /** Axis value (nm or pixel) of a displayed pixel column. */
     fun axisValue(displayPixel: Float): Float {

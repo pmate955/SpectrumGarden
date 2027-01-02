@@ -39,6 +39,7 @@ object CsvWriter {
         meta("peak_hold", if (s.frame.peakHold) "yes (maximum per column since hold was switched on)" else "no")
         meta("dark_frame", if (s.frame.darkApplied) "subtracted" else "none")
         meta("reference", if (s.frame.reference != null) "yes" else "none")
+        if (s.lineSets.isNotEmpty()) meta("line_sets", s.lineSets.joinToString("; ") { it.name })
         val peaks = s.peakAxisValues().joinToString("; ") { (_, x) -> f(x, 1) }
         meta(if (s.isCalibrated) "peaks_nm" else "peaks_px", peaks.ifEmpty { "-" })
         if (s.markers.isNotEmpty()) {

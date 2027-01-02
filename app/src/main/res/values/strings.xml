@@ -146,5 +146,6 @@
     <string name="line_set_helium">Helium</string>
     <string name="line_set_fraunhofer">Sunlight (Fraunhofer lines)</string>
     <string name="line_set_flame_test">Flame test</string>
+    <string name="export_line_sets">reference lines: %1$s</string>
     <string name="line_set_gas_flame">Gas flame (C₂, CH)</string>
 </resources>

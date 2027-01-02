@@ -484,6 +484,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             // A copy: the live bitmaps are refilled by the camera thread.
             colorBand = band?.bitmap?.copy(Bitmap.Config.ARGB_8888, false),
             colorBandFirstPixel = band?.firstPixel ?: 0,
+            lineSets = state.lineSets,
         )
     }
 
