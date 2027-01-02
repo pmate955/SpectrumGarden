@@ -64,6 +64,12 @@ class PeakMarker(val x: Float, val value: Float, val label: String)
 class LineMarker(val x: Float, val label: String?, val color: Color, val dashed: Boolean = false)
 
 /**
+ * A known spectral line drawn as a thin dashed line with a small label at the bottom; [x] is in
+ * axis units. [label] is shown when there is room, else [shortLabel], else no label.
+ */
+class ReferenceLineMarker(val x: Float, val label: String, val shortLabel: String)
+
+/**
  * A marker placed by the user: a vertical line with a dot where it crosses the spectrum and a
  * label at the top. [x] is in axis units; [value] is the spectrum value there (NaN: no dot).
  */
@@ -149,6 +155,7 @@ fun rememberChartZoom(vararg keys: Any?): ChartZoom = remember(*keys) { ChartZoo
  * @param values samples evenly spaced from [xStart] to [xEnd] (axis units); NaN leaves a gap
  * @param fillColorAt color of the fill at an x position (wavelength colors once calibrated);
  *   null draws a neutral fill
+ * @param referenceLines known spectral lines to show
  * @param reference optional curve drawn dashed over the spectrum (same scale as [values])
  * @param clipped per sample: true where the sensor clipped; shown as red bands
  * @param zoom zoom state; null disables zooming
@@ -168,6 +175,7 @@ fun SpectrumChart(
     peaks: List<PeakMarker> = emptyList(),
     lineMarkers: List<LineMarker> = emptyList(),
     userMarkers: List<UserMarker> = emptyList(),
+    referenceLines: List<ReferenceLineMarker> = emptyList(),
     reference: FloatArray? = null,
     clipped: BooleanArray? = null,
     zoom: ChartZoom? = null,
@@ -179,6 +187,7 @@ fun SpectrumChart(
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = remember { TextStyle(color = ChartLabel, fontSize = 11.sp) }
     val hintStyle = remember { TextStyle(color = ChartLabel, fontSize = 14.sp) }
+    val lineLabelStyle = remember { TextStyle(color = ReferenceLineLabel, fontSize = 10.sp, fontFeatureSettings = "tnum") }
     val peakStyle = remember { TextStyle(color = PeakLabel, fontSize = 12.sp, fontFeatureSettings = "tnum") }
     val markerStyle = remember {
         TextStyle(color = OnAccentContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
@@ -279,10 +288,13 @@ fun SpectrumChart(
                 if (clipped != null) drawClipped(plot, clipped, sampleX)
                 drawSpectrum(plot, values, sampleX, fillColorAt)
                 if (reference != null && reference.size == values.size) drawReference(plot, reference, sampleX)
+                drawReferenceLines(plot, referenceLines)
             }
             // Marker labels are placed first so that peak labels can move out of their way.
             val markerLabels = layoutUserMarkerLabels(plot, userMarkers, textMeasurer, markerStyle)
-            drawPeaks(plot, peaks, textMeasurer, peakStyle, avoid = markerLabels.map { it.rect })
+            val lineLabels = layoutReferenceLineLabels(plot, referenceLines, textMeasurer, lineLabelStyle)
+            drawReferenceLineLabels(lineLabels)
+            drawPeaks(plot, peaks, textMeasurer, peakStyle, avoid = markerLabels.map { it.rect } + lineLabels.map { it.first })
             drawLineMarkers(plot, lineMarkers, textMeasurer, markerStyle)
             drawUserMarkers(plot, markerLabels)
         } else if (emptyHint != null) {
@@ -485,6 +497,56 @@ private fun DrawScope.drawReference(plot: PlotArea, reference: FloatArray, sampl
     }
 }
 
+private fun DrawScope.drawReferenceLines(plot: PlotArea, lines: List<ReferenceLineMarker>) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+    for (line in lines) {
+        val x = plot.xOf(line.x)
+        if (x < plot.left || x > plot.right) continue
+        drawLine(ReferenceLineColor, Offset(x, plot.top), Offset(x, plot.bottom), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+    }
+}
+
+/**
+ * Places the labels of the visible reference lines in up to [REFERENCE_LABEL_ROWS] rows above
+ * the bottom of the plot: the long label where it fits, else the short one, else none.
+ */
+private fun DrawScope.layoutReferenceLineLabels(
+    plot: PlotArea,
+    lines: List<ReferenceLineMarker>,
+    textMeasurer: TextMeasurer,
+    style: TextStyle,
+): List<Pair<Rect, TextLayoutResult>> {
+    val pad = 2.dp.toPx()
+    val gap = 2.dp.toPx()
+    val placed = ArrayList<Pair<Rect, TextLayoutResult>>()
+    for (line in lines.sortedBy { it.x }) {
+        val x = plot.xOf(line.x)
+        if (x < plot.left || x > plot.right) continue
+        for (text in listOf(line.label, line.shortLabel).distinct()) {
+            val layout = textMeasurer.measure(text, style)
+            val w = layout.size.width + 2 * pad
+            val h = layout.size.height.toFloat()
+            val left = (x - w / 2f).coerceIn(plot.left, plot.right - w)
+            val rect = (0 until REFERENCE_LABEL_ROWS)
+                .map { row -> Rect(Offset(left, plot.bottom - gap - (row + 1) * (h + gap)), Size(w, h)) }
+                .firstOrNull { r -> r.top >= plot.top && placed.none { it.first.inflate(gap).overlaps(r) } }
+            if (rect != null) {
+                placed.add(rect to layout)
+                break
+            }
+        }
+    }
+    return placed
+}
+
+private fun DrawScope.drawReferenceLineLabels(labels: List<Pair<Rect, TextLayoutResult>>) {
+    val pad = 2.dp.toPx()
+    for ((rect, layout) in labels) {
+        drawRoundRect(LabelBackground, rect.topLeft, rect.size, CornerRadius(3.dp.toPx()))
+        drawText(layout, topLeft = Offset(rect.left + pad, rect.top))
+    }
+}
+
 /** Red translucent bands over clipped samples, with a solid strip at the top. */
 private fun DrawScope.drawClipped(plot: PlotArea, clipped: BooleanArray, sampleX: (Int) -> Float) {
     if (clipped.size < 2) return
@@ -639,6 +701,9 @@ private val ReferenceColor = Color(0xCCA6A7A3)
 private val NeutralFill = Color(0xFF8F918C)
 private val LabelBackground = Color(0xD9121314)
 private val ClippedColor = ErrorRed
+private val ReferenceLineColor = Color(0x669FC3D6)
+private val ReferenceLineLabel = Color(0xFFB7D3E2)
+private const val REFERENCE_LABEL_ROWS = 3
 private const val FILL_ALPHA = 1f
 private const val GRADIENT_STOPS = 96
 
@@ -669,6 +734,12 @@ private fun CalibratedChartPreview() {
             fillColorAt = ::wavelengthToColor,
             peaks = listOf(PeakMarker(664f, 0.85f * 230f, "664"), PeakMarker(455f, 0.75f * 230f, "455")),
             userMarkers = listOf(UserMarker(540f, values[169], "540.0 nm · 137")),
+            referenceLines = listOf(
+                ReferenceLineMarker(435.8f, "Hg 435.8", "Hg"),
+                ReferenceLineMarker(546.1f, "Hg 546.1", "Hg"),
+                ReferenceLineMarker(589.0f, "Na D2 589.0", "Na D2"),
+                ReferenceLineMarker(589.6f, "Na D1 589.6", "Na D1"),
+            ),
         )
     }
 }

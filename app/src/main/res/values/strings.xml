@@ -134,4 +134,17 @@
     <string name="action_more">More options</string>
     <string name="menu_remove_markers">Remove markers (%1$d)</string>
     <string name="menu_delete_calibration">Delete calibration</string>
+
+    <string name="action_reference_lines">Reference lines</string>
+    <string name="lines_need_calibration">Calibrate first to show known lines</string>
+    <string name="lines_hint">Peaks and markers show lines within ±%1$s nm</string>
+    <string name="lines_hide_all">Hide all</string>
+    <string name="line_set_mercury">Mercury / fluorescent lamp</string>
+    <string name="line_set_sodium">Sodium</string>
+    <string name="line_set_neon">Neon</string>
+    <string name="line_set_hydrogen">Hydrogen (Balmer)</string>
+    <string name="line_set_helium">Helium</string>
+    <string name="line_set_fraunhofer">Sunlight (Fraunhofer lines)</string>
+    <string name="line_set_flame_test">Flame test</string>
+    <string name="line_set_gas_flame">Gas flame (C₂, CH)</string>
 </resources>

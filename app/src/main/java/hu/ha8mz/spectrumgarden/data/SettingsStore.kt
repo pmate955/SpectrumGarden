@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import hu.ha8mz.spectrumgarden.spectrum.Calibration
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
+import hu.ha8mz.spectrumgarden.spectrum.LineSet
 import hu.ha8mz.spectrumgarden.spectrum.ProcessingSettings
 import hu.ha8mz.spectrumgarden.spectrum.Roi
 import hu.ha8mz.spectrumgarden.spectrum.RoiPixels
@@ -132,6 +133,17 @@ class SettingsStore(context: Context) {
 
     fun saveMarkers(markers: List<Float>) = prefs.edit {
         if (markers.isEmpty()) remove("markers") else putString("markers", markers.joinToString(";"))
+    }
+
+    /** Reference line sets shown on the chart, as enum names "Sodium;Neon". */
+    fun loadLineSets(): Set<LineSet> =
+        prefs.getString("line_sets", null)?.split(';')
+            ?.mapNotNull { name -> LineSet.entries.firstOrNull { it.name == name } }
+            ?.toSet()
+            .orEmpty()
+
+    fun saveLineSets(sets: Set<LineSet>) = prefs.edit {
+        if (sets.isEmpty()) remove("line_sets") else putString("line_sets", sets.joinToString(";") { it.name })
     }
 
     /** Stored as "rawPixel:nm;rawPixel:nm;..." plus the image width. */

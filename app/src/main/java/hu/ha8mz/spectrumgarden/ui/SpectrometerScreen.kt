@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,6 +83,11 @@ import hu.ha8mz.spectrumgarden.R
 import hu.ha8mz.spectrumgarden.export.interpolate
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
+import hu.ha8mz.spectrumgarden.spectrum.LINE_MATCH_TOLERANCE_NM
+import hu.ha8mz.spectrumgarden.spectrum.LineMatch
+import hu.ha8mz.spectrumgarden.spectrum.LineSet
+import hu.ha8mz.spectrumgarden.spectrum.identifyLines
+import hu.ha8mz.spectrumgarden.spectrum.linesOf
 import hu.ha8mz.spectrumgarden.spectrum.Peak
 import hu.ha8mz.spectrumgarden.spectrum.ProcessingSettings
 import hu.ha8mz.spectrumgarden.spectrum.Roi
@@ -101,6 +107,7 @@ import hu.ha8mz.spectrumgarden.ui.components.LineMarker
 import hu.ha8mz.spectrumgarden.ui.components.MarkerDragCallbacks
 import hu.ha8mz.spectrumgarden.ui.components.PeakMarker
 import hu.ha8mz.spectrumgarden.ui.components.ProcessingControls
+import hu.ha8mz.spectrumgarden.ui.components.ReferenceLineMarker
 import hu.ha8mz.spectrumgarden.ui.components.ReferenceControls
 import hu.ha8mz.spectrumgarden.ui.components.RoiControls
 import hu.ha8mz.spectrumgarden.ui.components.SettingsSheet
@@ -156,6 +163,8 @@ private class ScreenActions(
     val onMarkerDragMove: (Float, Boolean) -> Unit = { _, _ -> },
     val onMarkerDragEnd: () -> Unit = {},
     val onClearMarkers: () -> Unit = {},
+    val onToggleLineSet: (LineSet) -> Unit = {},
+    val onClearLineSets: () -> Unit = {},
     val onStartCalibration: () -> Unit = {},
     val onAssignWavelength: (Float) -> Unit = {},
     val onRemoveCalibrationPoint: (CalibrationPoint) -> Unit = {},
@@ -275,6 +284,8 @@ fun SpectrometerScreen(viewModel: SpectrometerViewModel = viewModel()) {
             onMarkerDragMove = viewModel::moveMarker,
             onMarkerDragEnd = viewModel::endMarkerDrag,
             onClearMarkers = viewModel::clearMarkers,
+            onToggleLineSet = viewModel::toggleLineSet,
+            onClearLineSets = viewModel::clearLineSets,
             onStartCalibration = viewModel::startCalibration,
             onAssignWavelength = viewModel::assignCalibrationWavelength,
             onRemoveCalibrationPoint = viewModel::removeCalibrationPoint,
@@ -525,6 +536,12 @@ private fun TopBar(state: SpectrometerUiState, zoom: ChartZoom, actions: ScreenA
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
             ZoomResetButton(zoom)
+            LineSetsButton(
+                sets = state.lineSets,
+                calibrated = chartAxis(state).calibrated,
+                onToggle = actions.onToggleLineSet,
+                onClear = actions.onClearLineSets,
+            )
             IconToggleButton(
                 checked = state.peakHold,
                 onCheckedChange = actions.onPeakHoldChange,
@@ -571,6 +588,86 @@ private fun TopBar(state: SpectrometerUiState, zoom: ChartZoom, actions: ScreenA
         // The Scaffold already pads for the status bar.
         windowInsets = WindowInsets(0, 0, 0, 0),
     )
+}
+
+/**
+ * Opens the list of known line sets; the chosen ones are drawn on the chart and name the peaks
+ * and markers near them. Highlighted while any set is shown.
+ */
+@Composable
+private fun LineSetsButton(
+    sets: Set<LineSet>,
+    calibrated: Boolean,
+    onToggle: (LineSet) -> Unit,
+    onClear: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconToggleButton(
+            checked = calibrated && sets.isNotEmpty(),
+            onCheckedChange = { open = true },
+            colors = IconButtonDefaults.iconToggleButtonColors(
+                checkedContainerColor = Accent,
+                checkedContentColor = OnAccent,
+            ),
+        ) {
+            Icon(painterResource(R.drawable.ic_lines), stringResource(R.string.action_reference_lines))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (calibrated) {
+                            stringResource(R.string.lines_hint, "%.0f".format(LINE_MATCH_TOLERANCE_NM))
+                        } else {
+                            stringResource(R.string.lines_need_calibration)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                },
+                enabled = false,
+                onClick = {},
+            )
+            LineSet.entries.forEach { set ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(set.titleRes)) },
+                    leadingIcon = { Checkbox(checked = set in sets, onCheckedChange = null, enabled = calibrated) },
+                    enabled = calibrated,
+                    // The menu stays open, so that several sets can be chosen.
+                    onClick = { onToggle(set) },
+                )
+            }
+            if (calibrated && sets.isNotEmpty()) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.lines_hide_all)) },
+                    onClick = {
+                        open = false
+                        onClear()
+                    },
+                )
+            }
+        }
+    }
+}
+
+private val LineSet.titleRes: Int
+    get() = when (this) {
+        LineSet.Mercury -> R.string.line_set_mercury
+        LineSet.Sodium -> R.string.line_set_sodium
+        LineSet.Neon -> R.string.line_set_neon
+        LineSet.Hydrogen -> R.string.line_set_hydrogen
+        LineSet.Helium -> R.string.line_set_helium
+        LineSet.Fraunhofer -> R.string.line_set_fraunhofer
+        LineSet.FlameTest -> R.string.line_set_flame_test
+        LineSet.GasFlame -> R.string.line_set_gas_flame
+    }
+
+/** Known lines near a marker: the nearest with its offset, or up to three names when several fit. */
+private fun candidatesText(matches: List<LineMatch>): String? = when {
+    matches.isEmpty() -> null
+    matches.size == 1 -> matches[0].let { "%s %.1f (Δ%+.1f)".format(it.line.label, it.line.nm, it.delta) }
+    else -> matches.take(3).joinToString(" · ") { "%s %.1f".format(it.line.label, it.line.nm) }
 }
 
 @Composable
@@ -699,6 +796,8 @@ private fun SpectrumArea(
                 }
             }
         }
+        // Known lines only make sense on a wavelength axis.
+        val knownLines = if (axis.calibrated) linesOf(state.lineSets) else emptyList()
         val userMarkers = if (current != null && state.imageWidth > 0) {
             state.markers.mapIndexed { i, raw ->
                 val pixel = displayToRaw(raw, state.flipHorizontal, state.imageWidth)
@@ -707,7 +806,8 @@ private fun SpectrumArea(
                 UserMarker(
                     x = axis.x(pixel),
                     value = value,
-                    label = axis.preciseLabel(pixel) + " · " + formatValue(current.mode, value),
+                    label = axis.preciseLabel(pixel) + " · " + formatValue(current.mode, value) +
+                        (candidatesText(identifyLines(axis.x(pixel), knownLines))?.let { "\n" + it } ?: ""),
                     active = active,
                     removing = active && state.draggedMarkerRemoving,
                 )
@@ -723,10 +823,15 @@ private fun SpectrumArea(
             yScale = yScaleFor(current?.mode ?: DisplayMode.Intensity, current?.values, state.processing.autoScale, zoom.yZoom),
             fillColorAt = if (axis.calibrated) ::wavelengthToColor else null,
             peaks = current?.peaks.orEmpty().map {
-                PeakMarker(axis.x(it.exactPosition), it.value, axis.shortLabel(it.exactPosition))
+                val nm = axis.x(it.exactPosition)
+                // The species of the known lines near the peak, e.g. "589 Na".
+                val species = identifyLines(nm, knownLines).map { m -> m.line.species }.distinct().take(2)
+                val label = axis.shortLabel(it.exactPosition) + if (species.isEmpty()) "" else " " + species.joinToString("/")
+                PeakMarker(nm, it.value, label)
             },
             lineMarkers = lineMarkers,
             userMarkers = userMarkers,
+            referenceLines = knownLines.map { ReferenceLineMarker(it.nm, it.label + " " + "%.1f".format(it.nm), it.label) },
             reference = current?.reference?.takeIf { current.mode == DisplayMode.Intensity && state.showReferenceCurve },
             clipped = current?.clipped,
             zoom = zoom,

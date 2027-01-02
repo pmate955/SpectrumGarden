@@ -14,6 +14,7 @@ import hu.ha8mz.spectrumgarden.spectrum.Calibration
 import hu.ha8mz.spectrumgarden.spectrum.CalibrationPoint
 import hu.ha8mz.spectrumgarden.spectrum.ColorBandRenderer
 import hu.ha8mz.spectrumgarden.spectrum.DisplayMode
+import hu.ha8mz.spectrumgarden.spectrum.LineSet
 import hu.ha8mz.spectrumgarden.spectrum.StoredSpectrum
 import hu.ha8mz.spectrumgarden.spectrum.yScaleFor
 import hu.ha8mz.spectrumgarden.spectrum.FrameStats
@@ -104,6 +105,8 @@ data class SpectrometerUiState(
     val draggedMarker: Int? = null,
     /** The dragged marker is off the chart and will be removed when released. */
     val draggedMarkerRemoving: Boolean = false,
+    /** Known line lists drawn on the calibrated chart and used to name peaks and markers. */
+    val lineSets: Set<LineSet> = emptySet(),
 ) {
     val isStreaming: Boolean get() = camera is CameraState.Streaming
     val imageWidth: Int get() = (camera as? CameraState.Streaming)?.info?.width ?: 0
@@ -151,6 +154,7 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             reference = store.loadReference(),
             calibration = store.loadCalibration(),
             markers = store.loadMarkers(),
+            lineSets = store.loadLineSets(),
         ),
     )
     val uiState: StateFlow<SpectrometerUiState> = _uiState.asStateFlow()
@@ -552,6 +556,18 @@ class SpectrometerViewModel(application: Application) : AndroidViewModel(applica
             ?.takeIf { abs(it.exactPosition - displayPixel) <= tolerance }
             ?.exactPosition
             ?: displayPixel
+
+    // --- Reference lines -----------------------------------------------------------------------
+
+    fun toggleLineSet(set: LineSet) {
+        val sets = _uiState.updateAndGet { it.copy(lineSets = if (set in it.lineSets) it.lineSets - set else it.lineSets + set) }.lineSets
+        store.saveLineSets(sets)
+    }
+
+    fun clearLineSets() {
+        _uiState.update { it.copy(lineSets = emptySet()) }
+        store.saveLineSets(emptySet())
+    }
 
     // --- Calibration ---------------------------------------------------------------------------
 
